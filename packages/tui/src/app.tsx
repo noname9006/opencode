@@ -107,6 +107,7 @@ import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
 import { DialogVariant } from "./component/dialog-variant"
+import { DialogTemperature } from "./component/dialog-temperature"
 import { destroyRenderer, setTerminalTitle } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -166,6 +167,7 @@ const appBindingCommands = [
   "agent.cycle.reverse",
   "variant.cycle",
   "variant.list",
+  "temperature.list",
   "provider.connect",
   "opencode.settings",
   "opencode.status",
@@ -1059,6 +1061,23 @@ function App() {
             })
           }
           dialog.replace(() => <DialogVariant />)
+        },
+      },
+      {
+        name: "temperature.list",
+        title: "Set model temperature",
+        category: "Agent",
+        palette: local.model.temperature.supported() ? (true as const) : undefined,
+        slash: { name: "temperature", aliases: ["temp"] },
+        run: () => {
+          if (!local.model.temperature.supported()) {
+            return toast.show({
+              title: "Temperature is not available",
+              message: "The current model does not accept a temperature.",
+              variant: "info",
+            })
+          }
+          dialog.replace(() => <DialogTemperature />)
         },
       },
       {

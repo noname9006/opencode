@@ -30,4 +30,4 @@ Returns: `GenerateDecisionsResponse`
 - `Generate.ScoreQuestion`: `{ type: "score"; name: string; instructions: string; levels: { label, description }[] }` Place the input on ordered levels, lowest first
 - `Generate.Usage`: `{ input?: number; output?: number }` Token counts, when the provider reports them
 - `GenerateDecisionsResponse`: `{ data: Generate.DecisionResult }`
-- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number }`

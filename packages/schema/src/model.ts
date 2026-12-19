@@ -17,10 +17,18 @@ export const Event = { Updated, Definitions: inventory(Updated) }
 export const VariantID = Schema.String.pipe(Schema.brand("Model.VariantID"))
 export type VariantID = typeof VariantID.Type
 
+/** Sampling temperature. 0 to 2 is the widest range any provider accepts; a provider that accepts less rejects the rest. */
+export const Temperature = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2 })).annotate({
+  identifier: "Model.Temperature",
+})
+export type Temperature = typeof Temperature.Type
+
 export const Ref = Schema.Struct({
   id: ID,
   providerID: Provider.ID,
   variant: VariantID.pipe(optional),
+  /** Temperature the user chose for the model. Unset sends none, so the provider's own default applies. */
+  temperature: Temperature.pipe(optional),
 })
   .annotate({ identifier: "Model.Ref" })
   .pipe(

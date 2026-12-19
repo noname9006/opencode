@@ -62,6 +62,7 @@ export const resolved = (
   options: {
     readonly capabilities: Model.Capabilities
     readonly variant?: Model.VariantID
+    readonly temperature?: Model.Temperature
     readonly credentialID?: Resolved["credentialID"]
     readonly cost: Model.Info["cost"]
     readonly limit: Model.Info["limit"]
@@ -74,6 +75,7 @@ export const resolved = (
     id: Model.ID.make(model.id),
     providerID: Provider.ID.make(model.provider),
     ...(options.variant === undefined ? {} : { variant: options.variant }),
+    ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
   }),
   credentialID: options.credentialID,
   capabilities: options.capabilities,
@@ -137,8 +139,12 @@ const layer = Layer.effect(
           kind: request.kind,
           model: ref,
         })).model
-        if (model.providerID === ref.providerID && model.id === ref.id && model.variant === ref.variant)
-          return yield* resolver.resolveModel(selected.info, selected.variant)
+        if (model.providerID === ref.providerID && model.id === ref.id && model.variant === ref.variant) {
+          const resolved = yield* resolver.resolveModel(selected.info, selected.variant)
+          // The user's temperature belongs to the session's selection, not to the catalog model the resolver builds.
+          const temperature = session.model?.temperature
+          return temperature === undefined ? resolved : { ...resolved, ref: Model.Ref.make({ ...resolved.ref, temperature }) }
+        }
         // Same provider only: the model may be hidden from the picker, and its credentials and hooks stay the selection's.
         const resolved = model.providerID === ref.providerID ? yield* resolver.resolve(model) : undefined
         if (resolved) return resolved

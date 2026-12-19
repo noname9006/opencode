@@ -101,6 +101,9 @@ string_type!(AgentID, "`Agent.ID`");
 
 string_type!(ProviderID, "`Provider.ID`");
 
+/// `Model.Temperature`
+pub type ModelTemperature = f64;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelRef {
     pub id: String,
@@ -108,6 +111,8 @@ pub struct ModelRef {
     pub provider_id: ProviderID,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<ModelTemperature>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2062,6 +2067,24 @@ impl SessionMessageInfo {
         match self {
             Self::ModelSwitched(value) => value.model.variant.as_deref(),
             Self::Assistant(value) => value.model.variant.as_deref(),
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `model.temperature` field, of the members that have it.
+    pub fn model_temperature(&self) -> Option<ModelTemperature> {
+        match self {
+            Self::ModelSwitched(value) => value.model.temperature,
+            Self::Assistant(value) => value.model.temperature,
             Self::AgentSwitched(_)
             | Self::LocationSwitched(_)
             | Self::User(_)

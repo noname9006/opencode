@@ -27216,6 +27216,9 @@
           },
           "variant": {
             "type": "string"
+          },
+          "temperature": {
+            "$ref": "#/components/schemas/Model.Temperature"
           }
         },
         "required": ["id", "providerID"],
@@ -27256,6 +27259,11 @@
         },
         "required": ["base", "id", "faster"],
         "additionalProperties": false
+      },
+      "Model.Temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 2
       },
       "Model.Type": {
         "anyOf": [

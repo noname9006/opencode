@@ -1387,6 +1387,7 @@ export function Prompt(props: PromptProps) {
     }
 
     const variant = selection.variant
+    const temperature = selection.temperature
     let sessionID = props.sessionID
     let session = sessionID ? data.session.get(sessionID) : undefined
     let finishMoveProgress = false
@@ -1417,6 +1418,7 @@ export function Prompt(props: PromptProps) {
           providerID: selection.providerID,
           id: selection.modelID,
           variant,
+          temperature,
         },
       })
       if (newSessionID !== undefined) created.request.catch(() => args.restoreNewSessionID(newSessionID))
@@ -1462,7 +1464,7 @@ export function Prompt(props: PromptProps) {
       }
     }
     const commitModel = () => {
-      const model = { providerID: selection.providerID, id: selection.modelID, variant }
+      const model = { providerID: selection.providerID, id: selection.modelID, variant, temperature }
       const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
       return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
         cancelCommit()
@@ -1724,12 +1726,19 @@ export function Prompt(props: PromptProps) {
 
   // Keep the last resolved prompt display visible while destination catalogs load;
   // availability and submission still use the live location-scoped catalog.
+  // Shown beside the model and its variant: the user's temperature, or "default" while none is sent.
+  const temperatureDisplay = () => {
+    if (!local.model.temperature.supported()) return undefined
+    const value = local.model.temperature.current()
+    return value === undefined ? { text: "temp default", on: false } : { text: `temp ${value}`, on: true }
+  }
   const promptDisplay = createMemo<{
     agentLabel: string | undefined
     agentColor: RGBA | undefined
     modelLabel: string
     providerLabel: string
     variant: string | undefined
+    temperature: { text: string; on: boolean } | undefined
   }>(
     (previous) => {
       const location = currentLocation.ref ?? data.location.default()
@@ -1749,6 +1758,7 @@ export function Prompt(props: PromptProps) {
         modelLabel: model.model,
         providerLabel: model.provider,
         variant: local.model.variant.current(),
+        temperature: temperatureDisplay(),
       }
     },
     {
@@ -1757,6 +1767,7 @@ export function Prompt(props: PromptProps) {
       modelLabel: local.model.parsed().model,
       providerLabel: local.model.parsed().provider,
       variant: undefined,
+      temperature: undefined,
     },
   )
   // What the workspace's limits leave for the selected model, once it is running low. Only OpenCode Console limits
@@ -1786,6 +1797,10 @@ export function Prompt(props: PromptProps) {
   const agentMetaAlpha = createFadeIn(() => !!agentLabel(), metadataAnimationsEnabled)
   const modelMetaAlpha = createFadeIn(
     () => !!promptDisplay().agentLabel && store.mode === "normal",
+    metadataAnimationsEnabled,
+  )
+  const temperatureMetaAlpha = createFadeIn(
+    () => !!promptDisplay().agentLabel && store.mode === "normal" && !!promptDisplay().temperature,
     metadataAnimationsEnabled,
   )
   const variantMetaAlpha = createFadeIn(
@@ -2072,12 +2087,14 @@ export function Prompt(props: PromptProps) {
                 model={promptDisplay().modelLabel}
                 provider={promptDisplay().providerLabel}
                 variant={promptDisplay().variant}
+                temperature={promptDisplay().temperature}
                 limit={limit()}
                 muted={!!muted()}
                 highlight={highlight()}
                 agentAlpha={agentMetaAlpha()}
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
+                temperatureAlpha={temperatureMetaAlpha()}
               />
             </box>
           </box>

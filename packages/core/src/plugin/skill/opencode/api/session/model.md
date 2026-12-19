@@ -11,4 +11,4 @@ Returns: nothing
 
 ## Types
 
-- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number }`

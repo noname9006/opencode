@@ -15,6 +15,10 @@ import {
   modelPreferenceKey,
   normalizeModelVariant,
   recentModels,
+  roundTemperature,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+  TEMPERATURE_START,
   type ModelPreference,
   type ModelPreferenceModel,
 } from "../model-preference"
@@ -156,12 +160,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const agent = createAgent()
 
     function createModel() {
-      type ModelSelection = ModelPreferenceModel & { variant?: string }
+      type ModelSelection = ModelPreferenceModel & { variant?: string; temperature?: number }
       const [preferences, setPreferences] = createStore<ModelPreference & { ready: boolean }>({
         ready: false,
         recent: [],
         favorite: [],
         variant: {},
+        temperature: {},
       })
       const [selectionState, setSelectionState] = createStore<{
         newSessionModelByLocationAgent: Record<string, ModelPreferenceModel | undefined>
@@ -174,13 +179,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const repository = createModelPreferenceRepository(path.join(paths.state, "model.json"))
       const pendingSelectionCommits = new Map<string, { agentID: string; selection: string }>()
       const selectionKey = (value: ModelSelection) =>
-        `${modelPreferenceKey(value)}:${normalizeModelVariant(value.variant) ?? "default"}`
+        `${modelPreferenceKey(value)}:${normalizeModelVariant(value.variant) ?? "default"}:${value.temperature ?? "default"}`
 
       function applyPreferences(value: ModelPreference) {
         batch(() => {
           setPreferences("recent", value.recent)
           setPreferences("favorite", value.favorite)
           setPreferences("variant", value.variant)
+          setPreferences("temperature", value.temperature)
           setPreferences("ready", true)
         })
       }
@@ -267,7 +273,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               : undefined),
         )
         const info = findModel(model)
-        return { ...model, variant: info?.variants.some((item) => item.id === variant) ? variant : undefined }
+        return {
+          ...model,
+          variant: info?.variants.some((item) => item.id === variant) ? variant : undefined,
+          temperature: preferences.temperature[modelPreferenceKey(model)],
+        }
       }
 
       function durableSelection(sessionID: string): ModelSelection | undefined {
@@ -277,6 +287,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           providerID: model.providerID,
           modelID: model.id,
           variant: normalizeModelVariant(model.variant),
+          temperature: model.temperature,
         }
       }
 
@@ -386,12 +397,18 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             providerID: string
             id: string
             variant?: string
+            temperature?: number
           },
           agentID: string,
         ) {
           const committed = {
             agentID,
-            selection: selectionKey({ providerID: value.providerID, modelID: value.id, variant: value.variant }),
+            selection: selectionKey({
+              providerID: value.providerID,
+              modelID: value.id,
+              variant: value.variant,
+              temperature: value.temperature,
+            }),
           }
           pendingSelectionCommits.set(sessionID, committed)
           // An unchanged model emits no event; the agent may be the only durable change.
@@ -514,6 +531,29 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             const variants = this.list()
             if (variants.length === 0) return
             this.set(cycleModelVariant(this.current(), variants))
+          },
+        },
+        temperature: {
+          /** The value sent with each request; undefined while the setting is off. */
+          current() {
+            return currentSelection()?.temperature
+          },
+          /** False for a model that does not accept a temperature, where the server would drop it anyway. */
+          supported() {
+            const m = currentSelection()
+            return m ? findModel(m)?.capabilities?.temperature !== false : false
+          },
+          /** `undefined` turns it off, so requests send none and the provider's own default applies. */
+          set(value: number | undefined) {
+            const m = currentSelection()
+            if (!m) return
+            const next = value === undefined ? undefined : roundTemperature(Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, value)))
+            if (route.data.type === "session") setSessionDraft(route.data.sessionID, { ...m, temperature: next })
+            setPreferences("temperature", modelPreferenceKey(m), next)
+            void repository.saveTemperature(m, next).catch(() => undefined)
+          },
+          toggle() {
+            this.set(this.current() === undefined ? TEMPERATURE_START : undefined)
           },
         },
       }

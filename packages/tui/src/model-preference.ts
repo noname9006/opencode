@@ -13,6 +13,8 @@ export type ModelPreference = {
   recent: ModelPreferenceModel[]
   favorite: ModelPreferenceModel[]
   variant: Record<string, string | undefined>
+  /** Temperature the user turned on for a model. A model without an entry sends none and keeps its provider's default. */
+  temperature: Record<string, number | undefined>
 }
 
 export type ModelPreferenceDocument = Record<string, unknown> & ModelPreference
@@ -36,6 +38,30 @@ function variants(value: unknown) {
       return [[key, item]] as const
     }),
   )
+}
+
+function temperatures(value: unknown) {
+  if (!isRecord(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, item]) =>
+      key.length === 0 || typeof item !== "number" || !validTemperature(item) ? [] : ([[key, item]] as const),
+    ),
+  )
+}
+
+/** The widest range any provider accepts; the server rejects values outside it. */
+export const TEMPERATURE_MIN = 0
+export const TEMPERATURE_MAX = 2
+/** Where turning temperature on starts: what most providers use when none is sent. */
+export const TEMPERATURE_START = 1
+
+export function validTemperature(value: number) {
+  return Number.isFinite(value) && value >= TEMPERATURE_MIN && value <= TEMPERATURE_MAX
+}
+
+/** Rounds to one decimal, as the temperature dialog and the footer show it. */
+export function roundTemperature(value: number) {
+  return Math.round(value * 10) / 10
 }
 
 export function normalizeModelVariant(value: string | undefined) {
@@ -81,6 +107,7 @@ export function decodeModelPreference(value: unknown): ModelPreferenceDocument {
     recent: models(root.recent),
     favorite: models(root.favorite),
     variant: variants(root.variant),
+    temperature: temperatures(root.temperature),
   }
 }
 
@@ -89,6 +116,7 @@ function preference(value: ModelPreferenceDocument): ModelPreference {
     recent: value.recent,
     favorite: value.favorite,
     variant: value.variant,
+    temperature: value.temperature,
   }
 }
 
@@ -97,6 +125,7 @@ function patch(value: Partial<ModelPreference>) {
     ...(value.recent === undefined ? {} : { recent: models(value.recent) }),
     ...(value.favorite === undefined ? {} : { favorite: models(value.favorite) }),
     ...(value.variant === undefined ? {} : { variant: variants(value.variant) }),
+    ...(value.temperature === undefined ? {} : { temperature: temperatures(value.temperature) }),
   }
 }
 
@@ -178,6 +207,15 @@ export function createModelPreferenceRepository(filePath: string) {
       const key = modelPreferenceKey(model)
       const next = normalizeModelVariant(value) ?? "default"
       return update((current) => ({ variant: { ...current.variant, [key]: next } }))
+    },
+    /** `undefined` turns temperature off for the model, which then sends none. */
+    saveTemperature(model: ModelPreferenceModel, value: number | undefined) {
+      const key = modelPreferenceKey(model)
+      return update((current) => ({
+        temperature: Object.fromEntries(
+          Object.entries({ ...current.temperature, [key]: value }).filter(([, item]) => item !== undefined),
+        ),
+      }))
     },
   }
 }
