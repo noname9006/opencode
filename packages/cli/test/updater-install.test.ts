@@ -60,6 +60,7 @@ function fixture(
               const url = input instanceof Request ? input.url : input.toString()
               requests.push(url)
               if (new URL(url).hostname === "formulae.brew.sh") return Response.json({ versions: { stable: "2.0.21" } })
+              if (new URL(url).hostname === "api.github.com") return Response.json({ tag_name: "v2.3.5-fork.1" })
               return Response.json({ version: "2.3.4", metadata: { package: releasePackage } })
             },
             { preconnect: fetch.preconnect },
@@ -764,3 +765,35 @@ if (typeof OPENCODE_CLI_NAME === "string" && OPENCODE_CLI_NAME === "opencode2-no
     }),
   )
 }
+
+// A fork names its GitHub repository, so updates come from that repository's releases instead of opencode.ai.
+const forkRepo = (repo: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      process.env.OPENCODE_UPDATE_REPO = repo
+    }),
+    () =>
+      Effect.sync(() => {
+        delete process.env.OPENCODE_UPDATE_REPO
+      }),
+  )
+
+it.live("fork builds check the latest GitHub release of their repository", () =>
+  Effect.gen(function* () {
+    yield* forkRepo("someone/opencode")
+    const test = yield* fixture()
+    expect(yield* test.updater.latest("curl")).toBe("2.3.5-fork.1")
+    expect(test.requests).toEqual(["https://api.github.com/repos/someone/opencode/releases/latest"])
+  }),
+)
+
+unix("fork builds install from the installer published with the release", () =>
+  Effect.gen(function* () {
+    yield* forkRepo("someone/opencode")
+    const test = yield* fixture(() => ({}))
+    yield* test.updater.upgrade("curl", "v2.3.5-fork.1")
+    expect(test.commands[0]?.[0]).toBe("curl")
+    expect(test.commands[0]?.[4]).toBe("https://github.com/someone/opencode/releases/download/v2.3.5-fork.1/install")
+    expect(test.commands[1]?.slice(2)).toEqual(["--version", "2.3.5-fork.1", "--no-modify-path"])
+  }),
+)
