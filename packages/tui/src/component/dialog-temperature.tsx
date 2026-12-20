@@ -5,6 +5,7 @@ import { DialogPrompt } from "../ui/dialog-prompt"
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useNewDesigns } from "../config"
+import { DialogSampling } from "./dialog-sampling"
 import { TEMPERATURE_MAX, TEMPERATURE_MIN, validTemperature } from "../model-preference"
 
 const presets = [0, 0.2, 0.5, 0.7, 1, 1.2, 1.5]
@@ -39,6 +40,12 @@ export function DialogTemperature() {
       title: "Custom…",
       description: `A number from ${TEMPERATURE_MIN} to ${TEMPERATURE_MAX}`,
       onSelect: () => dialog.replace(() => <DialogTemperatureValue />),
+    },
+    {
+      value: "advanced",
+      title: "Advanced: Top P, Top K…",
+      description: "Extra sampling settings, off by default",
+      onSelect: () => dialog.replace(() => <DialogSampling />),
     },
   ])
 

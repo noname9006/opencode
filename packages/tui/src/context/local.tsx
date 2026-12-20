@@ -16,12 +16,21 @@ import {
   normalizeModelVariant,
   recentModels,
   roundTemperature,
+  roundTopP,
   TEMPERATURE_MAX,
   TEMPERATURE_MIN,
   TEMPERATURE_START,
+  TOP_K_MAX,
+  TOP_K_MIN,
+  TOP_K_START,
+  TOP_P_MAX,
+  TOP_P_MIN,
+  TOP_P_START,
   type ModelPreference,
   type ModelPreferenceModel,
 } from "../model-preference"
+import { namedSettings, samplingNotes, type SamplingParam } from "../sampling-support"
+import { readServerSampling, samplingDifferences } from "../server-sampling"
 import { useTheme } from "./theme"
 import { useConfig, useNewDesigns } from "../config"
 import { useToast } from "../ui/toast"
@@ -160,13 +169,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const agent = createAgent()
 
     function createModel() {
-      type ModelSelection = ModelPreferenceModel & { variant?: string; temperature?: number }
+      type ModelSelection = ModelPreferenceModel & { variant?: string; temperature?: number; topP?: number; topK?: number }
       const [preferences, setPreferences] = createStore<ModelPreference & { ready: boolean }>({
         ready: false,
         recent: [],
         favorite: [],
         variant: {},
         temperature: {},
+        topP: {},
+        topK: {},
+        rejected: {},
       })
       const [selectionState, setSelectionState] = createStore<{
         newSessionModelByLocationAgent: Record<string, ModelPreferenceModel | undefined>
@@ -179,7 +191,57 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const repository = createModelPreferenceRepository(path.join(paths.state, "model.json"))
       const pendingSelectionCommits = new Map<string, { agentID: string; selection: string }>()
       const selectionKey = (value: ModelSelection) =>
-        `${modelPreferenceKey(value)}:${normalizeModelVariant(value.variant) ?? "default"}:${value.temperature ?? "default"}`
+        `${modelPreferenceKey(value)}:${normalizeModelVariant(value.variant) ?? "default"}:${value.temperature ?? "default"}:${value.topP ?? "default"}:${value.topK ?? "default"}`
+
+
+      // A new value gets a fresh try: the server may have refused the old one.
+      function forgetRejected(m: ModelPreferenceModel, param: SamplingParam) {
+        const key = modelPreferenceKey(m)
+        if (!preferences.rejected[key]?.includes(param)) return
+        setPreferences("rejected", key, (current) => (current ?? []).filter((item) => item !== param))
+        void repository.saveRejected(m, param, false).catch(() => undefined)
+      }
+
+      // Servers name the setting they refuse in a 400 ("top_k: extra inputs are not permitted"), so remember it per model.
+      onCleanup(
+        data.on("session.step.failed", (event) => {
+          const session = data.session.get(event.data.sessionID)
+          if (!session?.model) return
+          const ref = { providerID: session.model.providerID, modelID: session.model.id }
+          const named = namedSettings(event.data.error.message, {
+            temperature: session.model.temperature,
+            topP: session.model.topP,
+            topK: session.model.topK,
+          })
+          if (named.length === 0) return
+          batch(() =>
+            named.forEach((param) => {
+              const key = modelPreferenceKey(ref)
+              if (preferences.rejected[key]?.includes(param)) return
+              setPreferences("rejected", key, (current) => [...(current ?? []), param])
+              void repository.saveRejected(ref, param, true).catch(() => undefined)
+            }),
+          )
+          toast.show({
+            title: "Server refused a sampling setting",
+            message: `The error names ${named.join(", ")}. It is flagged for this model; turn it off to retry.`,
+            variant: "warning",
+            duration: 8000,
+          })
+        }),
+      )
+
+      /** The server's `baseURL` and headers for the model, read from the provider's (or the model's own) configuration. */
+      async function serverEndpoint(m: ModelPreferenceModel) {
+        const entries = await client.api.config.get().catch(() => [])
+        const docs = entries.flatMap((entry) => (entry.type === "document" ? [entry.info] : []))
+        const providers = docs.map((info) => info.providers?.[m.providerID]).filter((item) => item !== undefined)
+        const provider = providers.at(-1)
+        const baseURL =
+          providers.map((item) => item.models?.[m.modelID]?.settings?.baseURL).findLast((item) => item !== undefined) ??
+          providers.map((item) => item.settings?.baseURL).findLast((item) => item !== undefined)
+        return typeof baseURL === "string" ? { baseURL, headers: provider?.headers } : undefined
+      }
 
       function applyPreferences(value: ModelPreference) {
         batch(() => {
@@ -187,6 +249,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           setPreferences("favorite", value.favorite)
           setPreferences("variant", value.variant)
           setPreferences("temperature", value.temperature)
+          setPreferences("topP", value.topP)
+          setPreferences("topK", value.topK)
+          setPreferences("rejected", value.rejected)
           setPreferences("ready", true)
         })
       }
@@ -277,6 +342,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           ...model,
           variant: info?.variants.some((item) => item.id === variant) ? variant : undefined,
           temperature: preferences.temperature[modelPreferenceKey(model)],
+          topP: preferences.topP[modelPreferenceKey(model)],
+          topK: preferences.topK[modelPreferenceKey(model)],
         }
       }
 
@@ -288,6 +355,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           modelID: model.id,
           variant: normalizeModelVariant(model.variant),
           temperature: model.temperature,
+          topP: model.topP,
+          topK: model.topK,
         }
       }
 
@@ -398,6 +467,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             id: string
             variant?: string
             temperature?: number
+            topP?: number
+            topK?: number
           },
           agentID: string,
         ) {
@@ -408,6 +479,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               modelID: value.id,
               variant: value.variant,
               temperature: value.temperature,
+              topP: value.topP,
+              topK: value.topK,
             }),
           }
           pendingSelectionCommits.set(sessionID, committed)
@@ -551,10 +624,72 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             if (route.data.type === "session") setSessionDraft(route.data.sessionID, { ...m, temperature: next })
             setPreferences("temperature", modelPreferenceKey(m), next)
             void repository.saveTemperature(m, next).catch(() => undefined)
+            forgetRejected(m, "temperature")
           },
           toggle() {
             this.set(this.current() === undefined ? TEMPERATURE_START : undefined)
           },
+        },
+        /** Nucleus sampling. Off by default; any model can be given one, and `notes()` says where it will not work. */
+        topP: {
+          current() {
+            return currentSelection()?.topP
+          },
+          set(value: number | undefined) {
+            const m = currentSelection()
+            if (!m) return
+            const next = value === undefined ? undefined : roundTopP(Math.min(TOP_P_MAX, Math.max(TOP_P_MIN, value)))
+            if (route.data.type === "session") setSessionDraft(route.data.sessionID, { ...m, topP: next })
+            setPreferences("topP", modelPreferenceKey(m), next)
+            void repository.saveTopP(m, next).catch(() => undefined)
+            forgetRejected(m, "topP")
+          },
+          toggle() {
+            this.set(this.current() === undefined ? TOP_P_START : undefined)
+          },
+        },
+        /** Top-k sampling. Off by default; OpenAI-compatible servers get it as a non-standard `top_k` field. */
+        topK: {
+          current() {
+            return currentSelection()?.topK
+          },
+          set(value: number | undefined) {
+            const m = currentSelection()
+            if (!m) return
+            const next = value === undefined ? undefined : Math.min(TOP_K_MAX, Math.max(TOP_K_MIN, Math.round(value)))
+            if (route.data.type === "session") setSessionDraft(route.data.sessionID, { ...m, topK: next })
+            setPreferences("topK", modelPreferenceKey(m), next)
+            void repository.saveTopK(m, next).catch(() => undefined)
+            forgetRejected(m, "topK")
+          },
+          toggle() {
+            this.set(this.current() === undefined ? TOP_K_START : undefined)
+          },
+        },
+        /** Asks the model's server what it defaults to and applied on its last request. Servers without such endpoints answer undefined. */
+        async checkServer() {
+          const m = currentSelection()
+          if (!m) return undefined
+          const endpoint = await serverEndpoint(m)
+          if (!endpoint) return undefined
+          const result = await readServerSampling(endpoint.baseURL, { headers: endpoint.headers })
+          if (!result) return undefined
+          const sent = { temperature: m.temperature, topP: m.topP, topK: m.topK }
+          return { ...result, differences: samplingDifferences(sent, result.applied) }
+        },
+        /** Warnings for the sampling settings that are on, where the current model's API drops or may refuse them. */
+        samplingNotes() {
+          const m = currentSelection()
+          if (!m) return []
+          const info = findModel(m)
+          return samplingNotes(
+            {
+              package: info?.package,
+              temperature: info?.capabilities?.temperature,
+              rejected: (preferences.rejected[modelPreferenceKey(m)] ?? []) as SamplingParam[],
+            },
+            { temperature: m.temperature, topP: m.topP, topK: m.topK },
+          )
         },
       }
     }

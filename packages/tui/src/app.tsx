@@ -108,6 +108,7 @@ import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/k
 
 import { DialogVariant } from "./component/dialog-variant"
 import { DialogTemperature } from "./component/dialog-temperature"
+import { DialogSampling } from "./component/dialog-sampling"
 import { destroyRenderer, setTerminalTitle } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -168,6 +169,7 @@ const appBindingCommands = [
   "variant.cycle",
   "variant.list",
   "temperature.list",
+  "sampling.list",
   "provider.connect",
   "opencode.settings",
   "opencode.status",
@@ -1078,6 +1080,16 @@ function App() {
             })
           }
           dialog.replace(() => <DialogTemperature />)
+        },
+      },
+      {
+        name: "sampling.list",
+        title: "Set Top P / Top K",
+        category: "Agent",
+        palette: true as const,
+        slash: { name: "sampling", aliases: ["top_p", "topp", "top_k", "topk"] },
+        run: () => {
+          dialog.replace(() => <DialogSampling />)
         },
       },
       {

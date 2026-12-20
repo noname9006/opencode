@@ -1388,6 +1388,8 @@ export function Prompt(props: PromptProps) {
 
     const variant = selection.variant
     const temperature = selection.temperature
+    const topP = selection.topP
+    const topK = selection.topK
     let sessionID = props.sessionID
     let session = sessionID ? data.session.get(sessionID) : undefined
     let finishMoveProgress = false
@@ -1419,6 +1421,8 @@ export function Prompt(props: PromptProps) {
           id: selection.modelID,
           variant,
           temperature,
+          topP,
+          topK,
         },
       })
       if (newSessionID !== undefined) created.request.catch(() => args.restoreNewSessionID(newSessionID))
@@ -1464,7 +1468,7 @@ export function Prompt(props: PromptProps) {
       }
     }
     const commitModel = () => {
-      const model = { providerID: selection.providerID, id: selection.modelID, variant, temperature }
+      const model = { providerID: selection.providerID, id: selection.modelID, variant, temperature, topP, topK }
       const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
       return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
         cancelCommit()
@@ -1728,9 +1732,18 @@ export function Prompt(props: PromptProps) {
   // availability and submission still use the live location-scoped catalog.
   // Shown beside the model and its variant: the user's temperature, or "default" while none is sent.
   const temperatureDisplay = () => {
-    if (!local.model.temperature.supported()) return undefined
-    const value = local.model.temperature.current()
-    return value === undefined ? { text: "temp default", on: false } : { text: `temp ${value}`, on: true }
+    const temperature = local.model.temperature.supported() ? local.model.temperature.current() : undefined
+    const topP = local.model.topP.current()
+    const topK = local.model.topK.current()
+    const parts = [
+      ...(local.model.temperature.supported() ? [temperature === undefined ? "temp default" : `temp ${temperature}`] : []),
+      ...(topP === undefined ? [] : [`top_p ${topP}`]),
+      ...(topK === undefined ? [] : [`top_k ${topK}`]),
+    ]
+    if (parts.length === 0) return undefined
+    // A warning sign marks a setting the model's API drops or may refuse; the command that set it explains why.
+    const warn = local.model.samplingNotes().length > 0 ? " ⚠" : ""
+    return { text: `${parts.join(" · ")}${warn}`, on: temperature !== undefined || topP !== undefined || topK !== undefined }
   }
   const promptDisplay = createMemo<{
     agentLabel: string | undefined

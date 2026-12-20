@@ -2,7 +2,7 @@
 
 A fork of [OpenCode](https://github.com/anomalyco/opencode) with two additions:
 
-1. **Temperature you control** in the TUI.
+1. **Sampling you control** in the TUI: temperature, plus top-p and top-k as advanced settings.
 2. **GitHub automation** that follows upstream releases, builds the binaries, and makes `opencode upgrade` use this fork.
 
 ## Temperature
@@ -16,6 +16,14 @@ OpenCode sends no temperature of its own; the provider default applies unless a 
 - Plugin hooks and agent config can still override it, as they could before.
 
 Only the TUI has the control; the desktop app does not.
+
+## Top P, Top K and server checks
+
+- `/sampling` (aliases `/top_p`, `/top_k`; also "Advanced" in the temperature dialog) sets Top P (0 to 1) and Top K (0 to 1000). Both are off by default and sent only when you turn them on; they are stored per model and per session like temperature.
+- Top K goes out as the non-standard `top_k` field on OpenAI-compatible endpoints, which llama.cpp, vLLM and LM Studio read. Ollama's `/v1` endpoint drops it and OpenAI's own API rejects it.
+- The status row shows `temp 0.7 · top_p 0.9 · top_k 40` and a `⚠` when the model's API drops or may refuse a setting that is on.
+- **Check server** (in the sampling dialog) reads the server's own endpoints: llama.cpp `/props` (defaults) and `/slots` (what the last request applied), SGLang `/model_info`. Chat endpoints echo nothing, so other servers answer "no info". It needs the provider's `settings.baseURL` in your config.
+- When a request fails with an error that names a setting you turned on, the model is flagged for it (stored in `model.json`). Setting a new value clears the flag.
 
 ## Automation
 

@@ -11,6 +11,8 @@ test("repairs known model preferences and preserves unrelated fields", () => {
       favorite: "malformed",
       variant: { "openai/gpt-5": "high", default: "default", invalid: 42 },
       temperature: { "openai/gpt-5": 0.7, "openai/gpt-4": 3, "openai/gpt-3": "hot", "openai/o3": 0 },
+      topP: { "openai/gpt-5": 0.9, "openai/gpt-4": 1.5, "openai/o3": "x" },
+      topK: { "openai/gpt-5": 40, "openai/gpt-4": 2.5, "openai/o3": -1, "openai/o4": 0 },
     }),
   ).toEqual({
     unrelated: { keep: true },
@@ -18,6 +20,9 @@ test("repairs known model preferences and preserves unrelated fields", () => {
     favorite: [],
     variant: { "openai/gpt-5": "high", default: "default" },
     temperature: { "openai/gpt-5": 0.7, "openai/o3": 0 },
+    topP: { "openai/gpt-5": 0.9 },
+    topK: { "openai/gpt-5": 40, "openai/o4": 0 },
+    rejected: {},
   })
 })
 
@@ -56,6 +61,9 @@ test("atomically serializes model preference updates", async () => {
     favorite: [],
     variant: { "openai/org/gpt-5": "high", "anthropic/claude/sonnet": "low" },
     temperature: {},
+    topP: {},
+    topK: {},
+    rejected: {},
   })
 
   await repository.saveVariant(openai, "default")
