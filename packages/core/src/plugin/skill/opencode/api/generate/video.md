@@ -41,4 +41,4 @@ Returns: `GenerateVideoGetResponse`
 - `Generate.VideoRunning`: `{ id: string; status: "running" }`
 - `GenerateVideoCreateResponse`: `{ data: Generate.VideoRunning }`
 - `GenerateVideoGetResponse`: `{ data: Generate.VideoJob }`
-- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number; topP?: number; topK?: number }`

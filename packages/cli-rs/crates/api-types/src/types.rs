@@ -104,6 +104,12 @@ string_type!(ProviderID, "`Provider.ID`");
 /// `Model.Temperature`
 pub type ModelTemperature = f64;
 
+/// `Model.TopK`
+pub type ModelTopK = f64;
+
+/// `Model.TopP`
+pub type ModelTopP = f64;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelRef {
     pub id: String,
@@ -113,6 +119,10 @@ pub struct ModelRef {
     pub variant: Option<String>,
     #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
     pub temperature: Option<ModelTemperature>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<ModelTopP>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<ModelTopK>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1591,6 +1601,42 @@ impl SessionMessageAssistantContentItem {
             Self::Reasoning(value) => value.r#type.as_str(),
             Self::Tool(value) => value.r#type.as_str(),
             Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `model.topP` field, of the members that have it.
+    pub fn model_top_p(&self) -> Option<ModelTopP> {
+        match self {
+            Self::ModelSwitched(value) => value.model.top_p,
+            Self::Assistant(value) => value.model.top_p,
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `model.topK` field, of the members that have it.
+    pub fn model_top_k(&self) -> Option<ModelTopK> {
+        match self {
+            Self::ModelSwitched(value) => value.model.top_k,
+            Self::Assistant(value) => value.model.top_k,
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
         }
     }
 

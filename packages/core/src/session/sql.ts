@@ -65,6 +65,8 @@ export const SessionTable = sqliteTable(
       providerID: string
       variant?: string
       temperature?: number
+      topP?: number
+      topK?: number
     }>(),
     ...Timestamps,
     time_busy: integer(),

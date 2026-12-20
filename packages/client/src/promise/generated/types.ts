@@ -23,6 +23,10 @@ export type ProviderID = string
 
 export type ModelTemperature = number
 
+export type ModelTopP = number
+
+export type ModelTopK = number
+
 export type ProviderCompaction = { type: "summary" } | { type: "native" }
 
 export type ProviderCacheTTL = `${number}${"ms" | "s" | "m" | "h" | "d"}`
@@ -562,7 +566,14 @@ export type LocationPublicInfo = {
   project: { id: ProjectID; directory: AbsolutePath; canonical: AbsolutePath }
 }
 
-export type ModelRef = { id: string; providerID: ProviderID; variant?: string; temperature?: ModelTemperature }
+export type ModelRef = {
+  id: string
+  providerID: ProviderID
+  variant?: string
+  temperature?: ModelTemperature
+  topP?: ModelTopP
+  topK?: ModelTopK
+}
 
 export type ProviderCache = { ttl?: ProviderCacheTTL; warming?: ProviderCacheWarming }
 
@@ -4101,7 +4112,14 @@ export type SessionCreateInput = {
   readonly title?: string | null | undefined
   readonly agent?: string | null | undefined
   readonly model?:
-    | { readonly id: string; readonly providerID: string; readonly variant?: string; readonly temperature?: number }
+    | {
+        readonly id: string
+        readonly providerID: string
+        readonly variant?: string
+        readonly temperature?: number
+        readonly topP?: number
+        readonly topK?: number
+      }
     | null
     | undefined
   readonly location?: { readonly directory: string } | null | undefined
@@ -4139,6 +4157,8 @@ export type SessionSwitchModelInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
 }
 
@@ -4610,6 +4630,8 @@ export type ExperimentalSessionImportInput = {
       readonly providerID: string
       readonly variant?: string
       readonly temperature?: number
+      readonly topP?: number
+      readonly topK?: number
     }
     readonly cost: number
     readonly tokens: {
@@ -4765,7 +4787,14 @@ export type ModelDefaultOutput = { location: LocationPublicRef; data: ModelInfo 
 export type ExperimentalGenerateTextInput = {
   readonly prompt: string
   readonly model?:
-    | { readonly id: string; readonly providerID: string; readonly variant?: string; readonly temperature?: number }
+    | {
+        readonly id: string
+        readonly providerID: string
+        readonly variant?: string
+        readonly temperature?: number
+        readonly topP?: number
+        readonly topK?: number
+      }
     | null
     | undefined
 }
@@ -4778,6 +4807,8 @@ export type ExperimentalGenerateImageInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
   readonly prompt: string
   readonly images?: ReadonlyArray<{ readonly data: string; readonly mime: string; readonly name?: string }> | undefined
@@ -4794,6 +4825,8 @@ export type ExperimentalGenerateSpeechInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
   readonly text: string
   readonly voice?: string | undefined
@@ -4811,6 +4844,8 @@ export type ExperimentalGenerateTranscriptionInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
   readonly audio: { readonly data: string; readonly mime: string; readonly name?: string }
   readonly images?: ReadonlyArray<{ readonly data: string; readonly mime: string; readonly name?: string }> | undefined
@@ -4827,6 +4862,8 @@ export type ExperimentalGenerateVideoCreateInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
   readonly prompt: string
   readonly start?: { readonly data: string; readonly mime: string; readonly name?: string } | undefined
@@ -4852,6 +4889,8 @@ export type ExperimentalGenerateDecisionsInput = {
     readonly providerID: string
     readonly variant?: string
     readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
   }
   readonly input: ReadonlyArray<
     | { readonly type: "text"; readonly text: string }

@@ -23,12 +23,28 @@ export const Temperature = Schema.Finite.check(Schema.isBetween({ minimum: 0, ma
 })
 export type Temperature = typeof Temperature.Type
 
+/** Nucleus sampling mass, 0 to 1. */
+export const TopP = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })).annotate({
+  identifier: "Model.TopP",
+})
+export type TopP = typeof TopP.Type
+
+/** Number of candidate tokens kept for sampling. 0 is what some local servers read as "off". */
+export const TopK = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 })).annotate({
+  identifier: "Model.TopK",
+})
+export type TopK = typeof TopK.Type
+
 export const Ref = Schema.Struct({
   id: ID,
   providerID: Provider.ID,
   variant: VariantID.pipe(optional),
   /** Temperature the user chose for the model. Unset sends none, so the provider's own default applies. */
   temperature: Temperature.pipe(optional),
+  /** Nucleus sampling the user chose for the model. Unset sends none. */
+  topP: TopP.pipe(optional),
+  /** Top-k sampling the user chose for the model. Unset sends none. */
+  topK: TopK.pipe(optional),
 })
   .annotate({ identifier: "Model.Ref" })
   .pipe(

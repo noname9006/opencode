@@ -187,6 +187,8 @@ export type OpenAIChatBody = {
   readonly max_tokens?: number
   readonly temperature?: number
   readonly top_p?: number
+  /** Not part of the OpenAI API: llama.cpp, vLLM, Ollama and similar servers read it, OpenAI itself rejects it. Sent only when set. */
+  readonly top_k?: number
   readonly frequency_penalty?: number
   readonly presence_penalty?: number
   readonly seed?: number
@@ -986,6 +988,7 @@ export const fromRequest = Effect.fn("OpenAIChat.fromRequest")(function* (
       : { max_tokens: request.maxTokens }),
     temperature: request.temperature,
     top_p: request.topP,
+    top_k: request.topK,
     frequency_penalty: request.frequencyPenalty,
     presence_penalty: request.presencePenalty,
     seed: request.seed,

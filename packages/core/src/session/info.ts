@@ -30,6 +30,8 @@ export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.In
           providerID: Provider.ID.make(row.model.providerID),
           variant: Model.VariantID.make(row.model.variant ?? "default"),
           ...(row.model.temperature === undefined ? {} : { temperature: row.model.temperature }),
+          ...(row.model.topP === undefined ? {} : { topP: row.model.topP }),
+          ...(row.model.topK === undefined ? {} : { topK: row.model.topK }),
         }
       : undefined,
     cost: Money.USD.make(row.cost),
