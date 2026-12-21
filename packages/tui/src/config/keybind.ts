@@ -179,6 +179,8 @@ export const Definitions = {
   "agent.cycle.reverse": keybind("none", "Previous agent"),
   "variant.cycle": keybind("ctrl+t", "Cycle model variants"),
   "variant.list": keybind("none", "List model variants"),
+  "temperature.list": keybind("none", "Set model temperature"),
+  "sampling.list": keybind("none", "Set Top P and Top K"),
 
   "session.page.up": keybind("pageup,ctrl+alt+b,kppageup", "Scroll messages up by one page"),
   "session.page.down": keybind("pagedown,ctrl+alt+f,kppagedown", "Scroll messages down by one page"),

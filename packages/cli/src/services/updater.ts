@@ -1,7 +1,7 @@
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "../version"
+import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_UPDATE_REPO, OPENCODE_VERSION } from "../version"
 import { Context, Duration, Effect, FileSystem, Layer, Option, Ref, Schema } from "effect"
 import { ChildProcess } from "effect/process"
 import { parse, type ParseError } from "jsonc-parser"
@@ -147,6 +147,7 @@ const make = Effect.gen(function* () {
   const appProcess = yield* AppProcess.Service
   const flock = yield* EffectFlock.Service
   const installedVersion = yield* Ref.make(OPENCODE_VERSION)
+  const updateRepo = process.env.OPENCODE_UPDATE_REPO || OPENCODE_UPDATE_REPO
   const channel = OPENCODE_CHANNEL.replace(/[^a-zA-Z0-9._-]/g, "-")
   const executable = yield* fs.realPath(process.execPath).pipe(Effect.orElseSucceed(() => process.execPath))
   const installedPackage = yield* Effect.gen(function* () {
@@ -312,7 +313,38 @@ const make = Effect.gen(function* () {
     }
   }
 
+  // A fork's releases are its own GitHub releases; Homebrew and WinGet still follow their own indexes.
+  const forkRelease = Effect.fnUntraced(function* (repo: string) {
+    const failure = (detail: string, cause?: unknown) =>
+      new UpgradeError(
+        {
+          title: "Could not check for OpenCode updates",
+          detail,
+          retry: "Check your network, then run opencode upgrade again.",
+        },
+        cause === undefined ? undefined : { cause },
+      )
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+          headers: { Accept: "application/vnd.github+json", "User-Agent": "opencode-updater" },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        }),
+      catch: (cause) => failure(errorDetail(cause), cause),
+    })
+    if (!response.ok) return yield* Effect.fail(failure(`GitHub returned HTTP ${response.status} for ${repo}.`))
+    const data: { tag_name?: string } = yield* Effect.tryPromise({
+      try: () => response.json(),
+      catch: (cause) => failure(errorDetail(cause), cause),
+    })
+    const version = data.tag_name?.trim().replace(/^v/, "")
+    if (!version || !parseReleaseVersion(version))
+      return yield* Effect.fail(failure(`The latest release of ${repo} has no usable version.`))
+    return { package: installedPackage ?? "@opencode/cli", version }
+  })
+
   const release = Effect.fnUntraced(function* (method?: Method) {
+    if (updateRepo && method !== "brew" && method !== "winget") return yield* forkRelease(updateRepo)
     const distribution = method === "brew" ? "homebrew" : "npm"
     // Homebrew Core builds its formula on its own schedule, so the tap release does not describe it.
     const core = method === "brew" && installedFormula === "opencode"
@@ -537,10 +569,14 @@ const make = Effect.gen(function* () {
           yield* fs.makeDirectory(global.cache, { recursive: true })
           const directory = yield* temporaryDirectory("update-")
           const installer = path.join(directory, "install")
+          // A fork ships the installer with each release, so it always matches the version it installs.
+          const source = updateRepo
+            ? `https://github.com/${updateRepo}/releases/download/v${version}/install`
+            : "https://opencode.ai/v2/install"
           yield* runUpgrade({
             method,
-            command: ["curl", "-fsSL", "-o", installer, "https://opencode.ai/v2/install"],
-            displayCommand: ["curl", "-fsSL", "https://opencode.ai/v2/install"],
+            command: ["curl", "-fsSL", "-o", installer, source],
+            displayCommand: ["curl", "-fsSL", source],
             title: "Could not download the OpenCode installer",
             retry: "Check your network, then run opencode upgrade again.",
           })

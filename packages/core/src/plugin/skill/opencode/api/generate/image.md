@@ -22,4 +22,4 @@ Returns: `GenerateImageResponse`
 - `Generate.ImageResult`: `{ images: Generate.ImageOutput[]; cost?: number; tokens?: Generate.Usage; native?: Record<string, unknown>; warnings?: string[] }`
 - `Generate.Usage`: `{ input?: number; output?: number }` Token counts, when the provider reports them
 - `GenerateImageResponse`: `{ data: Generate.ImageResult }`
-- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number; topP?: number; topK?: number }`

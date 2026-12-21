@@ -54,7 +54,7 @@ Returns: nothing
 ## Types
 
 - `Location.PublicRef`: `{ directory: string }`
-- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string; temperature?: number; topP?: number; topK?: number }`
 - `Permission.Rule`: `{ action: string; resource: string; effect: "allow" | "deny" | "ask" }`
 - `Permission.Ruleset`: `Permission.Rule[]`
 - `Session.Info`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`

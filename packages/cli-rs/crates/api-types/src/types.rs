@@ -101,6 +101,15 @@ string_type!(AgentID, "`Agent.ID`");
 
 string_type!(ProviderID, "`Provider.ID`");
 
+/// `Model.Temperature`
+pub type ModelTemperature = f64;
+
+/// `Model.TopK`
+pub type ModelTopK = f64;
+
+/// `Model.TopP`
+pub type ModelTopP = f64;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ModelRef {
     pub id: String,
@@ -108,6 +117,12 @@ pub struct ModelRef {
     pub provider_id: ProviderID,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<ModelTemperature>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<ModelTopP>,
+    #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<ModelTopK>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1589,6 +1604,42 @@ impl SessionMessageAssistantContentItem {
         }
     }
 
+    /// The `model.topP` field, of the members that have it.
+    pub fn model_top_p(&self) -> Option<ModelTopP> {
+        match self {
+            Self::ModelSwitched(value) => value.model.top_p,
+            Self::Assistant(value) => value.model.top_p,
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `model.topK` field, of the members that have it.
+    pub fn model_top_k(&self) -> Option<ModelTopK> {
+        match self {
+            Self::ModelSwitched(value) => value.model.top_k,
+            Self::Assistant(value) => value.model.top_k,
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
     /// The `text` field, of the members that have it.
     pub fn text(&self) -> Option<&str> {
         match self {
@@ -2062,6 +2113,24 @@ impl SessionMessageInfo {
         match self {
             Self::ModelSwitched(value) => value.model.variant.as_deref(),
             Self::Assistant(value) => value.model.variant.as_deref(),
+            Self::AgentSwitched(_)
+            | Self::LocationSwitched(_)
+            | Self::User(_)
+            | Self::Synthetic(_)
+            | Self::System(_)
+            | Self::Skill(_)
+            | Self::Shell(_)
+            | Self::Compaction(_)
+            | Self::Idle(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `model.temperature` field, of the members that have it.
+    pub fn model_temperature(&self) -> Option<ModelTemperature> {
+        match self {
+            Self::ModelSwitched(value) => value.model.temperature,
+            Self::Assistant(value) => value.model.temperature,
             Self::AgentSwitched(_)
             | Self::LocationSwitched(_)
             | Self::User(_)

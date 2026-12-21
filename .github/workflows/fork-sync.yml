@@ -1,0 +1,114 @@
+name: fork-sync
+
+# Keeps this fork on top of upstream OpenCode: when anomalyco/opencode publishes a release, that release's tag is merged
+# into dev, and fork-release.yml then builds and publishes the fork's binaries. We follow release tags (not upstream's
+# dev branch), so the fork never ships unreleased upstream work. See FORK.md.
+#
+# Pushing a merge that touches .github/workflows needs a token with the `workflow` scope; the built-in GITHUB_TOKEN can't.
+# Create a personal access token (repo + workflow) and save it as the FORK_SYNC_TOKEN secret. Without it, merges that
+# don't touch workflow files still work. A merge conflict opens (or updates) an issue instead of failing silently.
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream release tag to merge (default: the latest upstream release)"
+        required: false
+        type: string
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync:
+    if: github.repository != 'anomalyco/opencode'
+    runs-on: ubuntu-24.04
+    env:
+      UPSTREAM: anomalyco/opencode
+      GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: dev
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+
+      - id: upstream
+        name: Find the upstream release
+        env:
+          REQUESTED: ${{ inputs.upstream_tag }}
+        run: |
+          tag="${REQUESTED:-$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)}"
+          if [ -z "$tag" ]; then
+            echo "::error::Could not find an upstream release"
+            exit 1
+          fi
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/upstream/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "refs/tags/upstream/$tag" HEAD; then
+            echo "$tag is already in dev"
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: merge
+        name: Merge the release into dev
+        if: steps.upstream.outputs.merge == 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git merge --no-edit -m "chore: merge upstream release $TAG" "refs/tags/upstream/$TAG"; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "conflict=true"
+            echo "files<<EOF"
+            git diff --name-only --diff-filter=U
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          git merge --abort
+
+      - name: Push dev and release it
+        if: steps.merge.outputs.conflict == 'false'
+        run: |
+          git push origin HEAD:dev
+          # A push made with GITHUB_TOKEN doesn't start other workflows, so start the release explicitly.
+          gh workflow run fork-release.yml --ref dev
+
+      - name: Report a merge conflict
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+          FILES: ${{ steps.merge.outputs.files }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Upstream release $TAG conflicts with this fork"
+          body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n\n```\ngit fetch https://github.com/%s.git tag %s\ngit checkout dev && git merge %s\n# resolve, commit, push\n```\n\nThe next scheduled run retries automatically once dev contains the release. Run: %s\n' \
+            "fork-sync could not merge upstream release \`$TAG\` into \`dev\`." \
+            "Conflicting files:" "$FILES" "Resolve it locally:" "$UPSTREAM" "$TAG" "$TAG" "$RUN_URL")
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+          echo "::error::Merging $TAG conflicts; see the issue that was opened"
+          exit 1

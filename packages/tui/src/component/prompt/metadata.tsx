@@ -12,6 +12,8 @@ export function PromptMetadataRow(props: {
   model: string
   provider: string
   variant?: string
+  /** The sampling temperature: its text, and whether the user turned it on. Unset when the model takes none. */
+  temperature?: { readonly text: string; readonly on: boolean }
   /** What the workspace's limits leave for the model, once it is running low. */
   limit?: { readonly text: string; readonly danger: boolean }
   muted: boolean
@@ -19,6 +21,7 @@ export function PromptMetadataRow(props: {
   agentAlpha: number
   modelAlpha: number
   variantAlpha: number
+  temperatureAlpha: number
 }) {
   const theme = useTheme()
   const dimensions = useTerminalDimensions()
@@ -34,6 +37,7 @@ export function PromptMetadataRow(props: {
       model: props.model,
       provider: props.provider,
       variant: props.variant,
+      temperature: props.temperature,
       limit: props.limit?.text,
     })
   })
@@ -96,6 +100,25 @@ export function PromptMetadataRow(props: {
                 </>
               )}
             </Show>
+            <Show when={layout().temperature}>
+              {(temperature) => (
+                <>
+                  <text flexShrink={0} fg={fade(theme.text.muted, props.temperatureAlpha)}>
+                    ·
+                  </text>
+                  <text
+                    flexShrink={0}
+                    fg={fade(
+                      temperature().on ? theme.text.feedback.warning.base : theme.text.muted,
+                      props.temperatureAlpha,
+                    )}
+                    attributes={temperature().on ? TextAttributes.BOLD : undefined}
+                  >
+                    {temperature().text}
+                  </text>
+                </>
+              )}
+            </Show>
             <Show when={layout().limit ? props.limit : undefined}>
               {(limit) => (
                 <text
@@ -125,6 +148,7 @@ type Layout = {
   model: string
   provider?: string
   variant?: string
+  temperature?: { readonly text: string; readonly on: boolean }
   limit?: string
 }
 
@@ -136,29 +160,33 @@ function promptMetadataLayout(input: {
   model: string
   provider: string
   variant?: string
+  temperature?: { readonly text: string; readonly on: boolean }
   limit?: string
 }) {
   const agent = input.terminalWidth < 44 ? undefined : input.agent
   const provider = input.terminalWidth < 44 ? "" : input.provider
   const limit = input.limit
-  const selection = { variant: input.variant, limit }
+  const selection = { variant: input.variant, temperature: input.temperature, limit }
+  // A temperature left at its default is the first thing to give way, since it says nothing the user chose.
+  const quiet = { ...selection, temperature: input.temperature?.on ? input.temperature : undefined }
   const candidates: Layout[] = [
     { agent, auto: input.auto, model: input.model, provider, ...selection },
     { agent, model: input.model, provider, ...selection },
     { agent, model: input.model, ...selection },
+    { agent, model: input.model, ...quiet },
   ]
   const fit = candidates.find((candidate) => stringWidth(text(candidate)) <= input.width)
   if (fit) return fit
 
   const prefix = agent ? `${agent} · ` : ""
-  const suffix = `${input.variant ? ` · ${input.variant}` : ""}${limit ? `  ${limit}` : ""}`
+  const suffix = `${input.variant ? ` · ${input.variant}` : ""}${input.temperature?.on ? ` · ${input.temperature.text}` : ""}${limit ? `  ${limit}` : ""}`
   return {
     agent,
     model: Locale.truncateWidth(
       input.model,
       Math.max(9, input.width - stringWidth(prefix) - stringWidth(suffix)),
     ).replace(/\s+…$/, "…"),
-    ...selection,
+    ...quiet,
   }
 }
 
@@ -169,6 +197,7 @@ function text(input: Layout) {
     ...(input.model ? [...(input.agent ? ["·"] : []), input.model] : []),
     ...(input.provider ? [input.provider] : []),
     ...(input.variant ? ["·", input.variant] : []),
+    ...(input.temperature ? ["·", input.temperature.text] : []),
     ...(input.limit ? [` ${input.limit}`] : []),
   ].join(" ")
 }
