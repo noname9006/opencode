@@ -37,7 +37,7 @@ Each release has the per-platform archives, the npm-style packages `opencode upg
 ### One-time setup
 
 1. **Actions permissions** — Settings → Actions → General → Workflow permissions: _Read and write permissions_.
-2. **`FORK_SYNC_TOKEN` secret** — a personal access token (classic: `repo` + `workflow`; or fine-grained with Contents, Workflows and Issues write on this repo), saved under Settings → Secrets and variables → Actions. Merging an upstream release that changes `.github/workflows` can't be pushed with the built-in token. Without the secret, those merges fail with a clear git error and everything else still works.
+2. **`FORK_SYNC_TOKEN` secret** — a personal access token (classic: `repo` + `workflow`; or fine-grained with Contents, Workflows, Issues and Actions write on this repo; Actions lets `fork-sync` start `fork-release`), saved under Settings → Secrets and variables → Actions. Merging an upstream release that changes `.github/workflows` can't be pushed with the built-in token. Without the secret, those merges fail with a clear git error and everything else still works.
 3. **Disable the inherited upstream workflows** — Actions tab → each workflow except `fork-sync` and `fork-release` → Disable. They are upstream's CI and release jobs and will fail or add noise here. (Upstream's `release.yml` already refuses to run outside `anomalyco/opencode`.)
 4. Merge this work into `dev`. The workflows run from the default branch (`dev`); the first push builds `v<base version>-fork.1`, and the first scheduled sync follows upstream from there.
 
