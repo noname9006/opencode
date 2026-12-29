@@ -385,6 +385,9 @@ const layer = Layer.unwrap(
               cost: [],
               limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
               variant: session.model?.variant,
+              temperature: session.model?.temperature,
+              topP: session.model?.topP,
+              topK: session.model?.topK,
               credentialID: state.credentialID,
               compaction: state.compaction,
             })
@@ -2122,6 +2125,53 @@ describe("SessionRunnerLLM", () => {
       initial_values: { "test/context": Instructions.hash("Initial context") },
       current_values: { "test/context": Instructions.hash("Initial context") },
     })
+  })
+
+  scenario("sends no temperature until the user selects one for the model", function* (s) {
+    yield* s.runPrompt("Default")
+    expect(s.requests[0].temperature).toBeUndefined()
+
+    yield* s.bus.publish(SessionEvent.ModelSelected, {
+      sessionID,
+      model: { id: ID.make(s.currentModel.id), providerID: Provider.ID.make(s.currentModel.provider), temperature: 0.4 },
+    })
+    yield* s.runPrompt("Chosen")
+    expect(s.requests[1].temperature).toBe(0.4)
+
+    yield* s.bus.publish(SessionEvent.ModelSelected, {
+      sessionID,
+      model: { id: ID.make(s.currentModel.id), providerID: Provider.ID.make(s.currentModel.provider) },
+    })
+    yield* s.runPrompt("Off again")
+    expect(s.requests[2].temperature).toBeUndefined()
+  })
+
+  scenario("sends top-p and top-k only while the user has them on for the model", function* (s) {
+    yield* s.runPrompt("Default")
+    expect(s.requests[0].topP).toBeUndefined()
+    expect(s.requests[0].topK).toBeUndefined()
+
+    yield* s.bus.publish(SessionEvent.ModelSelected, {
+      sessionID,
+      model: {
+        id: ID.make(s.currentModel.id),
+        providerID: Provider.ID.make(s.currentModel.provider),
+        topP: 0.9,
+        topK: 40,
+      },
+    })
+    yield* s.runPrompt("Chosen")
+    expect(s.requests[1].topP).toBe(0.9)
+    expect(s.requests[1].topK).toBe(40)
+    expect(s.requests[1].temperature).toBeUndefined()
+
+    yield* s.bus.publish(SessionEvent.ModelSelected, {
+      sessionID,
+      model: { id: ID.make(s.currentModel.id), providerID: Provider.ID.make(s.currentModel.provider) },
+    })
+    yield* s.runPrompt("Off again")
+    expect(s.requests[2].topP).toBeUndefined()
+    expect(s.requests[2].topK).toBeUndefined()
   })
 
   scenario("keeps the initial instructions stable and derives a chronological update from values", function* (s) {

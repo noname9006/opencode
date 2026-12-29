@@ -27216,6 +27216,15 @@
           },
           "variant": {
             "type": "string"
+          },
+          "temperature": {
+            "$ref": "#/components/schemas/Model.Temperature"
+          },
+          "topP": {
+            "$ref": "#/components/schemas/Model.TopP"
+          },
+          "topK": {
+            "$ref": "#/components/schemas/Model.TopK"
           }
         },
         "required": ["id", "providerID"],
@@ -27256,6 +27265,21 @@
         },
         "required": ["base", "id", "faster"],
         "additionalProperties": false
+      },
+      "Model.Temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 2
+      },
+      "Model.TopK": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000
+      },
+      "Model.TopP": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
       },
       "Model.Type": {
         "anyOf": [

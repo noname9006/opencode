@@ -1,0 +1,147 @@
+name: fork-release
+
+# Builds this fork's CLI for every platform and publishes it as a GitHub release: <upstream version>-fork.<n>.
+# `opencode upgrade` in these builds reads these releases (OPENCODE_UPDATE_REPO is baked in below), and the `install`
+# asset of each release installs it. It runs on every push to dev, so merging a change or an upstream sync releases it,
+# and fork-sync.yml starts it after merging a new upstream release. See FORK.md.
+#
+# Upstream's own release.yml signs and publishes through its private infrastructure and only runs in anomalyco/opencode;
+# this workflow does not touch it.
+
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - "**/*.md"
+      - ".github/ISSUE_TEMPLATE/**"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Release even though this commit already has a release"
+        required: false
+        type: boolean
+        default: false
+
+# Two triggers can fire for one commit (the push and fork-sync's dispatch); the second then finds the first's release.
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository != 'anomalyco/opencode'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: plan
+        name: Plan
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          # The upstream release this tree is based on; the fork counter makes each fork release of it unique.
+          base=$(jq -r .version package.json)
+          last=$(git tag -l "v${base}-fork.*" | sed "s/^v${base}-fork\.//" | sort -n | tail -n 1)
+          version="${base}-fork.$(( ${last:-0} + 1 ))"
+          existing=$(git tag --points-at "$GITHUB_SHA" -l 'v*-fork.*' | head -n 1)
+          if [ -n "$existing" ] && [ "$FORCE" != "true" ]; then
+            echo "Commit $GITHUB_SHA is already released as $existing"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      OPENCODE_VERSION: ${{ needs.plan.outputs.version }}
+      OPENCODE_CHANNEL: latest
+      # Builds update from this repository's releases instead of opencode.ai.
+      OPENCODE_UPDATE_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          cache: "false"
+      # Compiles every target from this one Linux runner: Bun cross-compiles, and the build installs the other
+      # platforms' native packages itself. The Rune web UI is a desktop-app piece and is skipped.
+      - name: Build the CLI for every platform
+        working-directory: packages/cli
+        run: bun run build --skip-web-ui
+      - name: Smoke test the Linux binary
+        run: |
+          found=$(packages/cli/dist/cli-linux-x64/bin/opencode --version)
+          echo "$found"
+          [[ "$found" == *"$OPENCODE_VERSION" ]] || { echo "::error::Expected version $OPENCODE_VERSION"; exit 1; }
+      - name: Package release assets
+        run: |
+          bun run --cwd packages/cli pack
+          mkdir -p release
+          # The installer and the updater fetch these npm-style packages: package/bin/opencode inside.
+          cp dist/npm/opencode-cli-*-"$OPENCODE_VERSION".tgz release/
+          rm -f release/opencode-cli-"$OPENCODE_VERSION".tgz
+          # Plain archives for installing by hand.
+          for dir in packages/cli/dist/cli-*/; do
+            target=$(basename "$dir"); target=${target#cli-}
+            if [[ "$target" == windows-* ]]; then
+              (cd "$dir/bin" && zip -X -q "$GITHUB_WORKSPACE/release/opencode-$target.zip" opencode.exe)
+            else
+              tar --owner=0 --group=0 --numeric-owner -czf "release/opencode-$target.tar.gz" -C "$dir/bin" opencode
+            fi
+          done
+          sed "s#__REPO__#$GITHUB_REPOSITORY#g" .github/fork/install.sh > release/install
+          (cd release && sha256sum -- * > SHA256SUMS)
+          ls -la release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fork-release
+          path: release
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fork-release
+          path: release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          # Creates the tag at the built commit; the fork's own changes ride on top of the upstream release in $VERSION.
+          gh release create "$TAG" release/* \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
+            --latest \
+            --notes "Fork build of OpenCode \`${VERSION%-fork.*}\` ($GITHUB_SHA). Install: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install | bash\`, or update an installed copy with \`opencode upgrade\`."

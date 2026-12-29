@@ -122,6 +122,31 @@ describe("request option precedence", () => {
     }),
   )
 
+  it.effect("sends top_k to OpenAI-style chat bodies only when set, and drops it where the model marks it unsupported", () =>
+    Effect.gen(function* () {
+      const model = languageModel({ id: "local-model", provider: "local", api: openaiChat })
+      const unset = yield* compileRequest(ai.request({ model, prompt: "Say hello." }))
+      expect(unset.body.top_k).toBeUndefined()
+
+      const set = yield* compileRequest(ai.request({ model, prompt: "Say hello.", topK: 40, topP: 0.8 }))
+      expect(set.body).toMatchObject({ top_k: 40, top_p: 0.8 })
+
+      const unsupported = yield* compileRequest(
+        ai.request({
+          model: languageModel({
+            id: "local-model",
+            provider: "local",
+            api: openaiChat,
+            capabilities: { topK: false },
+          }),
+          prompt: "Say hello.",
+          topK: 40,
+        }),
+      )
+      expect(unsupported.body.top_k).toBeUndefined()
+    }),
+  )
+
   it.effect("keeps the last tool definition for duplicate names", () =>
     Effect.gen(function* () {
       const request = ai.request({

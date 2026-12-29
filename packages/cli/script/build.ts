@@ -244,6 +244,8 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       OPENCODE_CLI_NAME: "'opencode'",
       OPENCODE_CHANNEL: `'${Script.channel}'`,
       OPENCODE_ARTIFACT: `'cli'`,
+      // A fork's releases name it here, so this build updates from that repository's GitHub releases.
+      ...(process.env.OPENCODE_UPDATE_REPO ? { OPENCODE_UPDATE_REPO: JSON.stringify(process.env.OPENCODE_UPDATE_REPO) } : {}),
       ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),
       OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
       // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".

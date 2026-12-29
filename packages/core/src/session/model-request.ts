@@ -501,12 +501,17 @@ export const layer = Layer.effect(
           model: model.ref,
           system: input.system,
           messages: converted ? input.messages.map(SessionHookMessage.toHook) : input.messages,
-          options:
-            kind === "primary"
+          options: {
+            ...(kind === "primary"
               ? { maxTokens: outputLimit(model.limit, input.inputTokens, WINDOW_HEADROOM) }
               : kind === "compaction"
                 ? { maxTokens: outputLimit(model.limit, input.inputTokens) }
-                : {},
+                : {}),
+            // Only the user's own choice is sent, so hooks can still change it. Models that reject temperature drop it in the AI package.
+            ...(kind === "primary" && model.ref.temperature !== undefined ? { temperature: model.ref.temperature } : {}),
+            ...(kind === "primary" && model.ref.topP !== undefined ? { topP: model.ref.topP } : {}),
+            ...(kind === "primary" && model.ref.topK !== undefined ? { topK: model.ref.topK } : {}),
+          },
         },
         Object.fromEntries(Array.from(given, ([d, t]) => [t.name, d])),
       )

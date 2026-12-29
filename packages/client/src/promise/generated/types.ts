@@ -21,6 +21,12 @@ export type AgentID = string
 
 export type ProviderID = string
 
+export type ModelTemperature = number
+
+export type ModelTopP = number
+
+export type ModelTopK = number
+
 export type ProviderCompaction = { type: "summary" } | { type: "native" }
 
 export type ProviderCacheTTL = `${number}${"ms" | "s" | "m" | "h" | "d"}`
@@ -560,7 +566,14 @@ export type LocationPublicInfo = {
   project: { id: ProjectID; directory: AbsolutePath; canonical: AbsolutePath }
 }
 
-export type ModelRef = { id: string; providerID: ProviderID; variant?: string }
+export type ModelRef = {
+  id: string
+  providerID: ProviderID
+  variant?: string
+  temperature?: ModelTemperature
+  topP?: ModelTopP
+  topK?: ModelTopK
+}
 
 export type ProviderCache = { ttl?: ProviderCacheTTL; warming?: ProviderCacheWarming }
 
@@ -4098,7 +4111,17 @@ export type SessionCreateInput = {
   readonly parentID?: string | null | undefined
   readonly title?: string | null | undefined
   readonly agent?: string | null | undefined
-  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null | undefined
+  readonly model?:
+    | {
+        readonly id: string
+        readonly providerID: string
+        readonly variant?: string
+        readonly temperature?: number
+        readonly topP?: number
+        readonly topK?: number
+      }
+    | null
+    | undefined
   readonly location?: { readonly directory: string } | null | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | null | undefined
   readonly permissions?:
@@ -4129,7 +4152,14 @@ export type SessionSwitchAgentOutput = void
 
 export type SessionSwitchModelInput = {
   readonly sessionID: string
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
 }
 
 export type SessionSwitchModelOutput = void
@@ -4595,7 +4625,14 @@ export type ExperimentalSessionImportInput = {
     }
     readonly projectID: string
     readonly agent?: string
-    readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string }
+    readonly model?: {
+      readonly id: string
+      readonly providerID: string
+      readonly variant?: string
+      readonly temperature?: number
+      readonly topP?: number
+      readonly topK?: number
+    }
     readonly cost: number
     readonly tokens: {
       readonly input: number
@@ -4749,13 +4786,30 @@ export type ModelDefaultOutput = { location: LocationPublicRef; data: ModelInfo 
 
 export type ExperimentalGenerateTextInput = {
   readonly prompt: string
-  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null | undefined
+  readonly model?:
+    | {
+        readonly id: string
+        readonly providerID: string
+        readonly variant?: string
+        readonly temperature?: number
+        readonly topP?: number
+        readonly topK?: number
+      }
+    | null
+    | undefined
 }
 
 export type ExperimentalGenerateTextOutput = GenerateTextResponse["data"]
 
 export type ExperimentalGenerateImageInput = {
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
   readonly prompt: string
   readonly images?: ReadonlyArray<{ readonly data: string; readonly mime: string; readonly name?: string }> | undefined
   readonly n?: number | undefined
@@ -4766,7 +4820,14 @@ export type ExperimentalGenerateImageInput = {
 export type ExperimentalGenerateImageOutput = GenerateImageResponse["data"]
 
 export type ExperimentalGenerateSpeechInput = {
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
   readonly text: string
   readonly voice?: string | undefined
   readonly format?: string | undefined
@@ -4778,7 +4839,14 @@ export type ExperimentalGenerateSpeechInput = {
 export type ExperimentalGenerateSpeechOutput = globalThis.Uint8Array
 
 export type ExperimentalGenerateTranscriptionInput = {
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
   readonly audio: { readonly data: string; readonly mime: string; readonly name?: string }
   readonly images?: ReadonlyArray<{ readonly data: string; readonly mime: string; readonly name?: string }> | undefined
   readonly language?: string | undefined
@@ -4789,7 +4857,14 @@ export type ExperimentalGenerateTranscriptionInput = {
 export type ExperimentalGenerateTranscriptionOutput = GenerateTranscriptionResponse["data"]
 
 export type ExperimentalGenerateVideoCreateInput = {
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
   readonly prompt: string
   readonly start?: { readonly data: string; readonly mime: string; readonly name?: string } | undefined
   readonly end?: { readonly data: string; readonly mime: string; readonly name?: string } | undefined
@@ -4809,7 +4884,14 @@ export type ExperimentalGenerateVideoGetInput = { readonly id: string }
 export type ExperimentalGenerateVideoGetOutput = GenerateVideoGetResponse["data"]
 
 export type ExperimentalGenerateDecisionsInput = {
-  readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+  readonly model: {
+    readonly id: string
+    readonly providerID: string
+    readonly variant?: string
+    readonly temperature?: number
+    readonly topP?: number
+    readonly topK?: number
+  }
   readonly input: ReadonlyArray<
     | { readonly type: "text"; readonly text: string }
     | { readonly type: "json"; readonly value: JsonValue }
