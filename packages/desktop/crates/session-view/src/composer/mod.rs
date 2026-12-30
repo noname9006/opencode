@@ -4,11 +4,12 @@
 
 pub mod attachments;
 mod field_menu;
+mod pills;
 mod view;
 pub use opencode_runtime::composer_mode as mode;
 pub use opencode_ui::prompt_history as history;
 pub use opencode_ui::widgets::{submit_button, submit_ink, submit_surface};
-pub use view::{composer, composer_in, composer_with_region, request_dock};
+pub use view::{Embedded, composer, composer_in, composer_with_region, embedded, request_dock};
 
 use opencode_kit::client::PathAttachment;
 use opencode_kit::model::Attachment;
@@ -70,7 +71,8 @@ mod ops {
 
     pub(super) trait LandOps: 'static {
         fn ends(&self) -> &Ends;
-        fn ends_mut(&mut self) -> &mut Ends;
+        fn return_to_end(&mut self, session: &str);
+        fn watch_glide(&self, session: &str, tx: &mut Tx);
         fn inbox_for(&self, session: &str) -> Option<&Inbox>;
         fn visit_transcript(&self, session: &str, f: &mut dyn FnMut(&Transcript));
         fn session_revert(&self, session: &str) -> Option<&str>;
@@ -87,7 +89,8 @@ mod ops {
 
     impl<S: TimelineHost> LandOps for S {
         fn ends(&self) -> &Ends { <S as TimelineHost>::ends(self) }
-        fn ends_mut(&mut self) -> &mut Ends { <S as TimelineHost>::ends_mut(self) }
+        fn return_to_end(&mut self, session: &str) { crate::jump::return_to_end(self, session); }
+        fn watch_glide(&self, session: &str, tx: &mut Tx) { crate::jump::watch_glide(self, session, tx); }
         fn inbox_for(&self, session: &str) -> Option<&Inbox> {
             <S as TimelineHost>::inbox_for(self, session)
         }
@@ -126,8 +129,11 @@ mod ops {
             ext: &str,
             bytes: &[u8],
         ) -> Option<attachments::PasteOutcome>;
+        fn composer_stage_pasted_text(&mut self, text: &str) -> Option<attachments::PasteOutcome>;
         fn composer_paste_rejected(&mut self, title: &str, description: &str);
         fn composer_paste_files(&mut self, files: &[std::path::PathBuf]) -> bool;
+        #[cfg(target_arch = "wasm32")]
+        fn composer_paste_web_files(&mut self, files: &[rune::WebFile]) -> bool;
         fn composer_path_attachments(&self) -> &[PathAttachment];
         fn composer_has_extra_payload(&self) -> bool;
         fn composer_shell_mode(&self) -> bool;
@@ -164,11 +170,18 @@ mod ops {
         ) -> Option<attachments::PasteOutcome> {
             <S as ComposerHost>::composer_stage_pasted_image(self, mime, ext, bytes)
         }
+        fn composer_stage_pasted_text(&mut self, text: &str) -> Option<attachments::PasteOutcome> {
+            <S as ComposerHost>::composer_stage_pasted_text(self, text)
+        }
         fn composer_paste_rejected(&mut self, title: &str, description: &str) {
             <S as ComposerHost>::composer_paste_rejected(self, title, description);
         }
         fn composer_paste_files(&mut self, files: &[std::path::PathBuf]) -> bool {
             <S as ComposerHost>::composer_paste_files(self, files)
+        }
+        #[cfg(target_arch = "wasm32")]
+        fn composer_paste_web_files(&mut self, files: &[rune::WebFile]) -> bool {
+            <S as ComposerHost>::composer_paste_web_files(self, files)
         }
         fn composer_path_attachments(&self) -> &[PathAttachment] {
             <S as ComposerHost>::composer_path_attachments(self)
@@ -258,8 +271,11 @@ fn land_steer_inner(s: &mut dyn ops::LandOps, session: &str, local: &str, text: 
     tx.follow_edge();
     let scroll = format!("scroll-{session}");
     let prior = prior_width(s, session, local, tx);
+    let was_far = s.ends().is_far_untracked(session);
+    s.return_to_end(session);
+    s.watch_glide(session, tx);
     let words = text.to_owned();
-    let (session, local) = (session.to_owned(), local.to_owned());
+    let local = local.to_owned();
     let left = std::rc::Rc::new(std::cell::Cell::new(None));
     let start = left.clone();
     s.read_presented(tx, "prompt".to_owned(), Box::new(move |_, drawn, tx| {
@@ -273,7 +289,7 @@ fn land_steer_inner(s: &mut dyn ops::LandOps, session: &str, local: &str, text: 
         tx.live_only();
         jump.set(drawn.filter(|(_, alpha)| *alpha > 0.0).map(|(r, _)| r[0]));
     }));
-    s.read_layout(tx, scroll.clone(), Box::new(move |s, rect, tx| {
+    s.read_layout(tx, scroll.clone(), Box::new(move |_, rect, tx| {
         let Some((r, w)) = rect.and_then(|r| {
             let w = crate::fold::one_line_bubble(&words, crate::fold::text_width(r[2], false))?;
             Some((r, w))
@@ -288,7 +304,7 @@ fn land_steer_inner(s: &mut dyn ops::LandOps, session: &str, local: &str, text: 
             || rune::Direction::of(&words) == Some(rune::Direction::Rtl) { return; }
         if let Some(button) = edge.get() {
             if x + w + 8.0 > button { return; }
-        } else if s.ends().is_far_untracked(&session) { return; }
+        } else if was_far { return; }
         let row = crate::fold::row_width(r[2]);
         let right = r[0] + (r[2] + row) * 0.5;
         // A wider bubble even two rows back can cross the bend.
@@ -312,14 +328,19 @@ fn land_inner(s: &mut dyn ops::LandOps, session: &str, local: &str, from: &str, 
     let at_end = s.ends().at_end(session);
     let smooth = s.smooth_timeline() && !s.reduced_motion();
     let smooth_scroll = s.smooth_scroll() && !s.reduced_motion();
+    let target = format!("scroll-{session}");
     if !at_end {
-        let target = format!("scroll-{session}");
+        s.return_to_end(session);
         if smooth_scroll {
+            s.watch_glide(session, tx);
             tx.scroll_to(target, 0.0, f32::MAX);
         } else {
-            s.ends_mut().set_at_end(session, true);
             tx.scroll_to_y(target, f32::MAX);
         }
+    } else {
+        // Selecting text at the bottom detaches bottom-following without moving the viewport off
+        // its end; re-pin it so the new prompt and reply stay in view.
+        tx.scroll_to_y(target, f32::MAX);
     }
     if !smooth {
         // An instant commit would also cancel the independent scroll glide.
@@ -498,10 +519,18 @@ pub trait ComposerHost: TimelineHost {
     ) -> Option<attachments::PasteOutcome> {
         None
     }
+    /// Stages large pasted clipboard text as an uploaded `pasted-text-N.txt` path attachment so
+    /// oversized pastes do not block editor shaping; returning `None` falls back to inline paste.
+    fn composer_stage_pasted_text(&mut self, _text: &str) -> Option<attachments::PasteOutcome> {
+        None
+    }
     /// Surfaces a toast when a pasted image is rejected (size limit, or non-vision host without staging).
     fn composer_paste_rejected(&mut self, _title: &str, _description: &str) {}
     /// Files pasted from the clipboard (Finder's ⌘C); true when the host attached them.
     fn composer_paste_files(&mut self, _files: &[std::path::PathBuf]) -> bool { false }
+    /// Browser files pasted from the clipboard on web; true when the host accepted them.
+    #[cfg(target_arch = "wasm32")]
+    fn composer_paste_web_files(&mut self, _files: &[rune::WebFile]) -> bool { false }
     /// Reads the clipboard into the composer (used by the native context-menu Paste item).
     fn composer_request_paste(&mut self, tx: &mut Tx) { tx.request_paste(); }
     fn composer_pick_attachment(&mut self, _tx: &mut Tx) {}
@@ -513,8 +542,6 @@ pub trait ComposerHost: TimelineHost {
     /// The upload card's cancel.
     fn composer_cancel_upload(&mut self, _id: &str) {}
     fn composer_quote_chips(&self, _p: &Pal) -> Vec<El> { Vec::new() }
-    fn composer_secret_chips(&self, _p: &Pal) -> Vec<El> { Vec::new() }
-    fn composer_secret_editor(&self, _p: &Pal) -> Option<El> { None }
     fn composer_has_extra_payload(&self) -> bool { false }
 
     /// The key of the suggestion row the composer's popover highlights (`@`, `/`), which the
@@ -574,7 +601,6 @@ pub trait ComposerHost: TimelineHost {
     /// Called when the prompt caret or selection changes without text mutation (and immediately
     /// after [`Self::composer_on_change`] when an edit also moves the caret).
     fn composer_on_selection(&mut self, _tx: &mut Tx) {}
-    fn composer_set_hovered(&mut self, _hovered: bool) {}
     fn composer_on_key(&mut self, _ev: &KeyEvent, _tx: &mut Tx) -> bool { false }
     /// Right-click on an inline mention pill inside the composer (`El::on_pill_secondary`).
     fn composer_on_pill_secondary(&mut self, _id: &str, _press: rune::PointerPress, _tx: &mut Tx) -> bool { false }

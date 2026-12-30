@@ -92,7 +92,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         &["slot:session.message.footer:", "code:"],
     );
     let composer_surfaces_ver = crate::plugin_host::composer_surfaces_version(s);
-    let speech_listening = crate::speech::listening(s);
+    let speech_listening = (crate::speech::listening(s), crate::speech::screen_reader(s));
     let perf_spans = crate::shell::perf::active_span_handle(s);
     let (
         session_chrome_id,
@@ -184,13 +184,17 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
     // only `has_pills` enters `timeline_area_inputs` (for `jump::lane(has_pills)` bottom clearance),
     // so pill churn, `subagents.shells` updates, `fit()` width reads, and `shown_far` flips leave
     // `session-content-{target}` and `timeline-fade-{shown}` warm.
+    let projection_wanted = session_view::timeline::projection_wanted_for(
+        session_view::TimelineHost::transcript_source_id(s),
+        displayed,
+    );
     let timeline_area_base = (
         (id, displayed, loading, loading_older, with_header, opening_inert, opening_err, timeline_pose),
         palette_key,
         locale_id,
         chrome_now,
         (content_w.to_bits(), session_view::style::dock_w().to_bits(), device_scale),
-        (hover_none, settled_software, speech_listening, session_view::timeline::projection_wanted(), web_gen, location_missing),
+        (hover_none, settled_software, speech_listening, projection_wanted, web_gen, location_missing),
         (session_surfaces_ver, session_tip_ver),
         (s.own_transcript_version(id), shown_stamp, shown_fx, shown_extras, (catalog_stamp, mention_found_stamp), children_stamp),
         (session_chrome_id, crate::keymap::overrides::version(), s.narrow(), s.layout.narrow.sm()),
@@ -219,7 +223,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
                             (shown_stamp, shown_fx),
                             (
                                 speech_listening,
-                                session_view::timeline::projection_wanted(),
+                                projection_wanted,
                                 web_gen,
                                 device_scale,
                                 shown_extras,
@@ -240,8 +244,10 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
                                 rune::region_with(fade_key, (shown, fade_inputs), || {
                                     let t = rune::Tracked::untracked(&s.transcripts).get(shown).filter(|_| !loading);
                                     let scroll = session_view::timeline::timeline_with_top(s, p, shown, t, lane, top)
-                                        .on_focus_change(|s: &mut App, focused, _| {
-                                            if focused { crate::panels::blur_side_focus(s); }
+                                        .on_focus_within_change(|s: &mut App, focused, tx| {
+                                            if !focused || !crate::panels::blur_side_focus(s) {
+                                                tx.live_only();
+                                            }
                                         });
                                     session_view::jump::timeline_scroll_with_top(s, p, shown, scroll, top)
                                 })
@@ -494,6 +500,7 @@ struct CapsulePillStamp {
     videos: usize,
     seen: bool,
     open: bool,
+    split_tag: u8,
 }
 
 /// Narrow per-session stamp for the activity capsule pill (`None` when hidden), ignoring unrelated
@@ -520,7 +527,7 @@ fn capsule_pill_stamp(s: &App, id: &str) -> Option<CapsulePillStamp> {
             }
         }
     }
-    Some(CapsulePillStamp { counts, images, videos, seen: shells.capsule_seen(id), open: shells.activity.is_open() })
+    Some(CapsulePillStamp { counts, images, videos, seen: shells.capsule_seen(id), open: shells.activity.is_open(), split_tag: crate::subagents::fallback_visual_tag(s, id) })
 }
 
 /// Narrow per-session stamp for the todo pill (`None` when hidden), memoized per

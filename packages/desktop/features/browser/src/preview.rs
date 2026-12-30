@@ -16,16 +16,13 @@
 mod fetch;
 mod reload;
 
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-
 use browser_pane::policy::preview::{
     artifact_address, artifact_link, encode_rel_path, is_artifact_scheme, is_preview_scheme,
     is_workspace_scheme, local_display_url, parse_prefixed_path, preview_allowed,
     preview_path_valid, relative_to_root, root_is_windows, workspace_prefix,
 };
 use browser_pane::protocol::RemoteScope;
-use browser_pane::{EngineStatus, PreviewSpec};
+use browser_pane::{EngineStatus, PreviewAlive, PreviewSpec};
 use opencode_kit::client::PreviewAbort;
 use opencode_servers::ServerKey;
 
@@ -45,7 +42,7 @@ pub struct PreviewTabBinding {
     pub server_key: ServerKey,
     pub server: opencode_kit::client::Server,
     pub generation: u64,
-    pub alive: Arc<AtomicBool>,
+    pub alive: PreviewAlive,
     pub abort: PreviewAbort,
 }
 
@@ -219,7 +216,7 @@ pub fn resolve_preview_target_for(
     }
     if browser_pane::policy::is_file_scheme(trimmed) {
         let roots = app.browser_file_roots_for(owner, sid, fallback_dir);
-        if !browser_pane::policy::file_url_within(trimmed, &roots) {
+        if !browser_pane::policy::file_url_within(trimmed, &roots, home_dir_opt(app)) {
             if let Some(target) = browser_pane::policy::local_file_path(trimmed)
                 && let Some(broad) = app.broad_workspace_refusal_for_path(owner, sid, fallback_dir, &target)
             {

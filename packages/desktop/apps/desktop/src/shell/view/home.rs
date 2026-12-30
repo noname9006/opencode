@@ -140,7 +140,7 @@ pub(super) fn shared_stamp(s: &App, p: &Pal) -> u64 {
     (
         super::shell_region_stamp(p),
         crate::speech::listening(s),
-        (crate::start_location::no_project(s), s.settings.start_in, crate::start_location::server_directory(s)),
+        (s.home_folder().is_some(), s.settings.start_in, crate::start_location::server_directory(s)),
         (super::project_servers_stamp(), crate::projects::home::store_version(), s.session_search.version()),
         crate::plugin_host::ui::slots::slot_surfaces_version(s, opencode_plugin_spec::SlotName::HomeMain),
         ["home-projects-scroll", "home-projects-menu-scroll", "home-search-list", "browse-projects-scroll"]
@@ -157,13 +157,16 @@ pub(crate) fn connection_required(s: &App) -> bool {
 }
 
 fn home_heading() -> El {
+    let label = t!("home.title");
     el().key("home-heading")
         .absolute(0.0, 0.0)
-        .w_full()
+        .w(1.0)
         .h(1.0)
+        .clip_soft(0.0)
         .role("heading")
         .level(1)
-        .label_static(t!("home.title"))
+        .label_static(label)
+        .child(text(label).color(rune::Color::TRANSPARENT).nowrap())
 }
 
 pub(super) fn connection(s: &App, p: &Pal) -> El {
@@ -266,7 +269,7 @@ fn gutter_end(panel: f32, grid_max: f32, pad: f32) -> f32 {
 /// `HomeSessionsView`: the sticky search header, then the sessions grouped by day.
 fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Tier, scoped: bool, width: f32, window_h: f32) -> El {
     let show_project = selected.is_none();
-    let can_create = selected.is_some() || !s.used_projects().is_empty() || crate::start_location::no_project(s);
+    let can_create = selected.is_some() || !s.used_projects().is_empty() || s.home_folder().is_some();
     let open = s.kernel.slots.get(&crate::restore::RESTORE).inbox.home_automations;
     let groups = s.home_groups(selected);
     let (nav_ids, nav_ids_ver) = row::cached_nav_ids(&groups, open);
@@ -323,7 +326,8 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     for (n, group) in groups.iter().enumerate() {
         let title = group.title;
         // `sticky h-7 ps-1.5 md:ps-3`, the label `text-muted [font-weight:440]`.
-        let mut head = with_prefixed_key("h-", title, |k| row().key(k)).w_full().h(28.0).pl(tier.pick(6.0, 12.0)).center_y()
+        // A list item too: `groups` is a list, which may only hold list items.
+        let mut head = with_prefixed_key("h-", title, |k| row().key(k)).role("listitem").w_full().h(28.0).pl(tier.pick(6.0, 12.0)).center_y()
             .fill(p.bg_base).sticky_top(tier.header_top()).stuck_fade(16.0, 16.0).child(text(title).font(HOME).color(p.muted));
         if n == 0 {
             // Only the first header carries `.home-session-group-header::before` and `::after`
@@ -366,7 +370,7 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     }
     let filtering = s.settings.home_search() && !s.search.text.trim().is_empty();
     let project_loading = selected.is_some() && {
-        let (scope, _) = crate::home_search::HomeSearchHost::home_search_scope(s);
+        let (scope, _) = crate::home_search::home_search_scope(s);
         s.kernel.slots.get(&crate::home_search::HOME_SEARCH).project_sessions.is_loading(&scope)
     };
     let waiting = crate::launch::waiting(s)
@@ -605,7 +609,6 @@ fn no_server_home(s: &App, p: &Pal) -> El {
                 .radius(4.0)
                 .hover(p.hover)
                 .press(p.pressed)
-                .hover_motion(INSTANT, INSTANT)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     tx.copy(SERVE_CMD);
                     s.mark_copied(copy_key, tx);
@@ -627,7 +630,6 @@ fn no_server_home(s: &App, p: &Pal) -> El {
         .fill(p.bg_base)
         .box_shadow(Pal::ring_out(p.ring))
         .hover(if checking { p.bg_base } else { p.hover })
-        .hover_motion(INSTANT, INSTANT)
         .child(text(if checking { t!("error.page.action.checking") } else { t!("rune.home.noServer.retryShort") }).font(UI_MED).color(if checking { p.faint } else { p.text }));
     if !checking {
         retry = retry.press(p.pressed).on_press(|s: &mut App, tx: &mut Tx| crate::launch::retry(s, tx));

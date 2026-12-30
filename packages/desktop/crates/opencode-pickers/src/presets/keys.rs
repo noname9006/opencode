@@ -4,8 +4,8 @@
 use rune::{Key, KeyEvent, KeyPlatform, Tx};
 
 use super::actions::ops;
-use super::state::{Entry, SpeedEvent, SpeedMenu};
-use super::{effort_scale, ordered_speeds, step_effort};
+use super::ordered_speeds;
+use super::state::{SpeedEvent, SpeedMenu};
 use crate::{PickerHost, Pickers, menu};
 
 /// Whether the platform's primary shortcut modifier is held without the other primary/meta key:
@@ -59,8 +59,6 @@ enum KeyAction {
     MoveHighlight(i32),
     PickActive,
     NextProvider,
-    StepEffort(i32),
-    RemoveActive,
 }
 
 #[inline(never)]
@@ -102,6 +100,10 @@ fn classify_key(pk: &Pickers, ev: &KeyEvent, tx: &Tx) -> KeyAction {
         };
     }
 
+    if let Some(step) = opencode_ui::popover::nav_step_tx(ev, false, tx) {
+        return KeyAction::MoveHighlight(step as i32);
+    }
+
     if any_mod {
         return KeyAction::Pass;
     }
@@ -113,10 +115,6 @@ fn classify_key(pk: &Pickers, ev: &KeyEvent, tx: &Tx) -> KeyAction {
         } else {
             KeyAction::CloseEscape
         };
-    }
-
-    if matches!(ev.key, Key::Down | Key::Up) {
-        return KeyAction::MoveHighlight(if ev.key == Key::Down { 1 } else { -1 });
     }
 
     if ev.key == Key::Enter {
@@ -132,22 +130,9 @@ fn classify_key(pk: &Pickers, ev: &KeyEvent, tx: &Tx) -> KeyAction {
         };
     }
 
-    // Left/Right step effort when the search caret is at the edge it points toward (RTL-aware).
-    let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
-    let up = if rtl { Key::Left } else { Key::Right };
-    let down = if rtl { Key::Right } else { Key::Left };
-    if ev.key == up || ev.key == down {
-        let len = pk.search.text.len();
-        let at_end = pk.search.anchor == len && pk.search.focus == len;
-        let at_start = pk.search.anchor == 0 && pk.search.focus == 0;
-        if (ev.key == up && at_end) || (ev.key == down && at_start) {
-            return KeyAction::StepEffort(if ev.key == up { 1 } else { -1 });
-        }
-    }
-
-    // Backspace with empty search in Favorites removes the active preset.
+    // Holding Backspace to clear search must stop at the empty field.
     if ev.key == Key::Backspace && pk.search.text.is_empty() {
-        return KeyAction::RemoveActive;
+        return KeyAction::Consume;
     }
 
     KeyAction::Pass
@@ -159,6 +144,7 @@ pub(super) fn clear_search(pk: &mut Pickers, tx: &mut Tx) {
     pk.search.set_selection(0, 0);
     pk.preset_menu.active.clear();
     pk.preset_menu.speed_menu.step(SpeedEvent::Close);
+    super::details::dismiss(pk);
     tx.scroll_to_y("model-presets-scroll", 0.0);
 }
 
@@ -199,33 +185,34 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     let any_mod = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
     // While the speed submenu is open, arrows, Enter, and Escape stay in it.
-    if let SpeedMenu::Open(speed_idx) = s.pickers().preset_menu.speed_menu
-        && !any_mod
-    {
-        // A catalog refresh can remove the submenu while search still has focus.
-        let offered = {
-            let ro: &dyn ops::PresetOps = s;
-            ops::active_row(ro)
-                .map(|row| ro.pickers().speeds_for(&row.model.key))
-                .unwrap_or_default()
-        };
-        if offered.is_empty() {
-            ops::open_speeds(s, false);
-        } else if ev.key == Key::Escape {
-            ops::open_speeds(s, false);
-            return true;
-        } else if ev.key == Key::Enter {
-            let speeds = ordered_speeds(&offered);
-            if let Some(chosen) = speeds.get(speed_idx) {
-                ops::set_speed(s, chosen.clone(), false);
-            } else {
-                // A vanished tier isn't a selection of Standard.
+    if let SpeedMenu::Open(speed_idx) = s.pickers().preset_menu.speed_menu {
+        let nav_step = opencode_ui::popover::nav_step_tx(ev, false, tx);
+        if !any_mod || nav_step.is_some() {
+            // A catalog refresh can remove the submenu while search still has focus.
+            let offered = {
+                let ro: &dyn ops::PresetOps = s;
+                ops::active_row(ro)
+                    .map(|row| ro.pickers().speeds_for(&row.model.key))
+                    .unwrap_or_default()
+            };
+            if offered.is_empty() {
                 ops::open_speeds(s, false);
+            } else if !any_mod && ev.key == Key::Escape {
+                ops::open_speeds(s, false);
+                return true;
+            } else if !any_mod && ev.key == Key::Enter {
+                let speeds = ordered_speeds(&offered);
+                if let Some(chosen) = speeds.get(speed_idx) {
+                    ops::set_speed(s, chosen.clone(), false);
+                } else {
+                    // A vanished tier isn't a selection of Standard.
+                    ops::open_speeds(s, false);
+                }
+                return true;
+            } else if let Some(step) = nav_step {
+                step_speed_menu(s.pickers_mut(), step > 0, &offered, tx);
+                return true;
             }
-            return true;
-        } else if matches!(ev.key, Key::Down | Key::Up) {
-            step_speed_menu(s.pickers_mut(), ev.key == Key::Down, &offered, tx);
-            return true;
         }
     }
 
@@ -233,14 +220,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
         KeyAction::Pass => false,
         KeyAction::Consume => true,
         KeyAction::PickNumber(num) => {
-            let picked = ops::entries(s).into_iter().find_map(|entry| match entry {
-                Entry::Row {
-                    row,
-                    number: Some(n),
-                    ..
-                } if n == num => Some(row.preset),
-                _ => None,
-            });
+            let picked = ops::rows(s).into_iter().nth(num - 1).map(|row| row.preset);
             if let Some(preset) = picked {
                 ops::apply_preset(s, &preset);
                 s.close_picker_with(menu::CloseReason::Picked, tx);
@@ -276,6 +256,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         KeyAction::MoveHighlight(delta) => {
             ops::move_highlight(s, delta, tx);
+            super::details::keyed(s, tx);
             true
         }
         KeyAction::PickActive => {
@@ -292,21 +273,6 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         KeyAction::NextProvider => {
             ops::next_provider(s);
-            true
-        }
-        KeyAction::StepEffort(delta) => {
-            let stepped = ops::active_row(s).and_then(|row| {
-                let scale = effort_scale(row.model.effort_levels());
-                let current = row.preset.variant.as_deref();
-                step_effort(&scale, current, delta).filter(|v| Some(v.as_str()) != current)
-            });
-            if let Some(next) = stepped {
-                ops::set_effort(s, next, false);
-            }
-            true
-        }
-        KeyAction::RemoveActive => {
-            ops::remove_active_preset(s);
             true
         }
     }

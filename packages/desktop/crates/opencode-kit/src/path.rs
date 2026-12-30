@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-mod directories;
+pub(crate) mod directories;
 pub use directories::Directories;
 
 /// Both separators, for `split` and `trim_end_matches`.
@@ -22,8 +22,9 @@ pub fn basename(path: &str) -> &str {
     path[root..].rsplit(SEPARATORS).next().unwrap_or(path)
 }
 
-/// Draft tabs persist only their directory. Recognize the managed scratch layout on
-/// either server OS, including on restore before the session and project lists load.
+/// Sessions from the removed `no_project` experiment live in managed scratch folders. Draft tabs
+/// persist only their directory, so recognize the layout on either server OS, including on restore
+/// before the session and project lists load.
 pub fn is_scratch(path: &str) -> bool {
     let name = basename(path);
     name.len() == 36 && name.bytes().enumerate().all(|(i, b)| match i {
@@ -230,9 +231,14 @@ pub fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
 
 /// `a` and `b` name the same path: separators match each other, and Windows paths ignore case.
 pub fn same(a: &str, b: &str) -> bool {
-    let fold = windows(a) || windows(b);
+    if a.as_bytes() == b.as_bytes() {
+        return true;
+    }
+    if a.len() != b.len() || (!windows(a) && !windows(b)) {
+        return false;
+    }
     let sep = |c: u8| c == b'/' || c == b'\\';
-    a.len() == b.len() && a.bytes().zip(b.bytes()).all(|(x, y)| x == y || (fold && ((sep(x) && sep(y)) || x.eq_ignore_ascii_case(&y))))
+    a.bytes().zip(b.bytes()).all(|(x, y)| x == y || (sep(x) && sep(y)) || x.eq_ignore_ascii_case(&y))
 }
 
 /// `comparablePath` (`packages/util/src/path.ts:51-74`): forward slashes for Windows paths, no

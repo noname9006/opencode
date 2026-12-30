@@ -2,13 +2,13 @@
 //! inbound RPC messages, propagates theme/locale changes, dismisses unauthorized browser prompts,
 //! confines drifted URLs, and lazily opens/syncs embedded `browser-pane` tabs.
 
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 use browser_pane::PermissionDecision;
 use opencode_kit::servers::ServerKey;
 use rune::Tx;
 use rune::time::Instant;
-use rustc_hash::FxHashSet;
 use serde_json::{Map, Value};
 
 use super::bridge::handle_inbound;
@@ -35,7 +35,7 @@ pub fn poll(host: &mut dyn McpAppsHost, tx: &mut Tx) -> bool {
         PendingWork::WithContext(ctx) => Some(ctx),
     };
     let mut changed = false;
-    let mut touched_sessions: FxHashSet<(ServerKey, String)> = FxHashSet::default();
+    let mut touched_sessions: HashSet<(ServerKey, String)> = HashSet::new();
     let mut touched_panel = false;
 
     changed |= drain_ensures(host, &mut touched_sessions);
@@ -72,7 +72,7 @@ pub fn poll(host: &mut dyn McpAppsHost, tx: &mut Tx) -> bool {
     changed
 }
 
-fn drain_ensures(host: &mut dyn McpAppsHost, touched: &mut FxHashSet<(ServerKey, String)>) -> bool {
+fn drain_ensures(host: &mut dyn McpAppsHost, touched: &mut HashSet<(ServerKey, String)>) -> bool {
     let ensures: Vec<PendingEnsure> = {
         let state = host.mcp_apps_untracked();
         if state.pending_ensure_count.load(Ordering::Acquire) == 0 {
@@ -121,13 +121,13 @@ fn drain_ensures(host: &mut dyn McpAppsHost, touched: &mut FxHashSet<(ServerKey,
 }
 
 fn prune_disabled_sessions(host: &mut dyn McpAppsHost, tx: &mut Tx) -> bool {
-    let active = host.active_server().clone();
     let disabled: Vec<ViewKey> = {
         let h: &dyn McpAppsHost = host;
+        let active = h.active_server();
         h.mcp_apps_untracked()
             .entries
             .keys()
-            .filter(|k| k.server == active && h.mcp_apps_disabled(&k.session))
+            .filter(|k| k.server == *active && h.mcp_apps_disabled(&k.session))
             .cloned()
             .collect()
     };
@@ -143,7 +143,7 @@ fn drain_loads(
     dark: bool,
     bg_hex: &str,
     locale: &'static str,
-    touched_sessions: &mut FxHashSet<(ServerKey, String)>,
+    touched_sessions: &mut HashSet<(ServerKey, String)>,
     touched_panel: &mut bool,
 ) -> bool {
     let replies: Vec<LoadReply> = {
@@ -230,6 +230,16 @@ fn sync_host_context(host: &mut dyn McpAppsHost, dark: bool, bg_hex: &str, local
     let Some(srv) = McpAppHttpServer::try_global() else {
         return;
     };
+    let needs_sync = host.mcp_apps_untracked().entries.values().any(|entry| {
+        entry.ready().is_some_and(|ready| {
+            ready.sent_context.dark != dark
+                || ready.sent_context.bg_hex != bg_hex
+                || ready.sent_context.locale != locale
+        })
+    });
+    if !needs_sync {
+        return;
+    }
     let state = host.mcp_apps_mut();
     for entry in state.entries.values_mut() {
         let Some(ready) = entry.ready_mut() else {
@@ -273,12 +283,14 @@ fn sync_host_context(host: &mut dyn McpAppsHost, dark: bool, bg_hex: &str, local
 
 fn sync_tabs(
     host: &mut dyn McpAppsHost,
-    touched_sessions: &mut FxHashSet<(ServerKey, String)>,
+    touched_sessions: &mut HashSet<(ServerKey, String)>,
     touched_panel: &mut bool,
 ) -> bool {
     let status_seq = host.browser_host_untracked().status_seq();
     let can_open = can_open_tab(host);
-    let mut need_open: Vec<(ViewKey, String, String)> = Vec::new();
+    let app_zoom = host.zoom();
+    let mut need_open: Vec<(ViewKey, String, String, f64)> = Vec::new();
+    let mut need_zoom: Vec<(u64, f64)> = Vec::new();
     let mut drifted: Vec<(u64, String)> = Vec::new();
     let mut deny_perms: Vec<(u64, u64)> = Vec::new();
     let mut deny_dialogs: Vec<(u64, u64)> = Vec::new();
@@ -297,7 +309,8 @@ fn sync_tabs(
             let Some(ready) = entry.ready() else { continue };
             match &ready.tab {
                 TabPhase::Spawning if can_open && is_entry_wanted(h, state, key, entry) => {
-                    need_open.push((key.clone(), ready.url.clone(), entry.call.server.clone()));
+                    let want_zoom = super::group::target_page_zoom(app_zoom, entry.placement);
+                    need_open.push((key.clone(), ready.url.clone(), entry.call.server.clone(), want_zoom));
                 }
                 TabPhase::Spawning => {}
                 TabPhase::Attached {
@@ -320,12 +333,17 @@ fn sync_tabs(
                         if let Some(auth) = tab.prompts.auth.active() {
                             deny_auth.push((*tab_id, auth.challenge.id));
                         }
+                        let want_zoom = super::group::target_page_zoom(app_zoom, entry.placement);
+                        if (tab.zoom - want_zoom).abs() > 0.001 {
+                            need_zoom.push((*tab_id, want_zoom));
+                        }
                         if is_drifted_url(&tab.url, &ready.url) {
                             drifted.push((*tab_id, ready.url.clone()));
                         }
                     }
                     None if can_open && is_entry_wanted(h, state, key, entry) => {
-                        need_open.push((key.clone(), ready.url.clone(), entry.call.server.clone()));
+                        let want_zoom = super::group::target_page_zoom(app_zoom, entry.placement);
+                        need_open.push((key.clone(), ready.url.clone(), entry.call.server.clone(), want_zoom));
                     }
                     None => {}
                 },
@@ -360,10 +378,14 @@ fn sync_tabs(
         }
         changed = true;
     }
+    for (tid, factor) in need_zoom {
+        host.browser_host_mut().set_zoom(tid, factor);
+    }
     if !need_open.is_empty() {
         evict_hidden_tabs(host, MAX_LIVE_TABS.saturating_sub(need_open.len()));
-        for (key, url, title) in need_open {
+        for (key, url, title, want_zoom) in need_open {
             let tid = open_tab(host, &url, &title);
+            host.browser_host_mut().set_zoom(tid, want_zoom);
             let state = host.mcp_apps_mut();
             if let Some(entry) = state.entries.get_mut(&key) {
                 *touched_panel |= entry.placement == Placement::SidePanel;
@@ -386,8 +408,18 @@ fn sync_tabs(
             .entries
             .iter()
             .filter_map(|(k, e)| {
-                let tid = e.ready()?.tab.tab_id()?;
-                let tab = browser.tab(tid)?;
+                let TabPhase::Attached {
+                    tab_id,
+                    last_loading,
+                    last_load_error,
+                } = &e.ready()?.tab
+                else {
+                    return None;
+                };
+                let tab = browser.tab(*tab_id)?;
+                if tab.loading == *last_loading && tab.load_error == *last_load_error {
+                    return None;
+                }
                 Some((k.clone(), tab.loading, tab.load_error.clone()))
             })
             .collect()

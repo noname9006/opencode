@@ -66,6 +66,8 @@ pub(super) const TAG_TURN_DIVIDER: u8 = 14;
 pub(super) const TAG_COMPACTION: u8 = 15;
 pub(super) const TAG_NOTICE: u8 = 16;
 pub(super) const TAG_FORK_ORIGIN: u8 = 17;
+pub(super) const TAG_USER_IMAGES: u8 = 18;
+pub(super) const TAG_TOOL_IMAGES: u8 = 19;
 
 /// Snapshot of table and user-markdown thread-local knob settings captured once per `timeline()`
 /// call and re-applied before deferred row builds so concurrent timelines cannot cross-contaminate.
@@ -87,30 +89,13 @@ impl TableKnobs {
         reduced_motion: bool,
         render_tier: Option<rune::RenderTier>,
     ) -> Self {
-        let idx = |knob| k.get(knob).round() as usize;
+        let (look, width, hug, fade, columns) = crate::knobs::decode_tables(k);
         Self {
-            look: match idx(&crate::knobs::TABLE_SURFACE) {
-                0 => TableLook::Flat,
-                2 => TableLook::TonalTray,
-                3 => TableLook::Hairline,
-                _ => TableLook::ConsoleV2,
-            },
-            width: match idx(&crate::knobs::TABLE_WIDTH) {
-                1 => TableWidth::BleedRight,
-                2 => TableWidth::BleedSymmetric,
-                _ => TableWidth::Column,
-            },
-            hug: k.get(&crate::knobs::TABLE_HUG) > 0.5,
-            fade: match idx(&crate::knobs::TABLE_FADE) {
-                0 => TableFade::Pt16,
-                1 => TableFade::Pt36,
-                _ => TableFade::Pt56,
-            },
-            columns: if idx(&crate::knobs::TABLE_COLUMNS) == 1 {
-                TableColumns::WidestFirst
-            } else {
-                TableColumns::Proportional
-            },
+            look,
+            width,
+            hug,
+            fade,
+            columns,
             user_markdown: k.get(&crate::knobs::USER_MARKDOWN) > 0.5,
             reduced_motion,
             render_tier,
@@ -152,6 +137,7 @@ pub(super) struct TimelineRowCtx {
     pub(super) reduced_motion: bool,
     pub(super) software_decorative_reduced: bool,
     pub(super) assistive: bool,
+    pub(super) screen_reader: bool,
     pub(super) wrap_code: bool,
     pub(super) springing: bool,
     pub(super) sources_enabled: bool,
@@ -203,6 +189,7 @@ impl TimelineRowCtx {
                 wrap_code: s.wrap_code_blocks(),
                 fold_user: s.fold_user_messages(),
                 assistive: s.assistive(),
+                screen_reader: s.screen_reader(),
                 springing: crate::disclosure::springing(s),
                 transcript_media: s.transcript_media(),
                 sources_enabled: s.sources_enabled(),
@@ -226,8 +213,15 @@ impl TimelineRowCtx {
         session: &'a str,
         find_ver: u64,
         streaming: bool,
+        reply_head: bool,
     ) -> BaseStamp<'a> {
-        (session, self.look, find_ver, self.geom, streaming)
+        (
+            session,
+            self.look,
+            find_ver,
+            self.geom,
+            [streaming, self.assistive && reply_head],
+        )
     }
 
     #[inline]
@@ -373,15 +367,21 @@ pub(super) fn collect_action_ids(steps: &[Step<'_>]) -> Box<[Box<str>]> {
     ids.into_boxed_slice()
 }
 
+#[inline(never)]
+fn action_stamp_inner(ids: &[Box<str>], version: &dyn Fn(&str) -> u64) -> u64 {
+    let mut h = DefaultHasher::new();
+    for id in ids {
+        version(id).hash(&mut h);
+    }
+    h.finish()
+}
+
+#[inline]
 pub(super) fn action_stamp<S: TimelineHost>(s: &S, ids: &[Box<str>]) -> u64 {
     if ids.is_empty() {
         return 0;
     }
-    let mut h = DefaultHasher::new();
-    for id in ids {
-        s.tool_row_action_version(id).hash(&mut h);
-    }
-    h.finish()
+    action_stamp_inner(ids, &|id| s.tool_row_action_version(id))
 }
 
 /// Check the row signature and its referenced host state without resolving transcript steps.
